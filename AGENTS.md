@@ -49,15 +49,16 @@ OpenSoloStudio 是面向独立开发者和一人公司的个人开发管理工�
 ```text
 .
 ├── apps/macos/
-│   ├── resources/       # Info.plist、Entitlements.plist、web/demo 静态资源
+│   ├── resources/       # Info.plist、Entitlements.plist、Web Demo、Hybrid Demo 和 SDK 资源
 │   └── src/
 │       ├── main.rs      # 沙箱探针与进程入口
 │       ├── app.rs       # 开窗与应用生命周期
 │       ├── shell/       # Sidebar、Toolbar、内容区
 │       ├── navigation/  # 当前页面
 │       ├── theme/       # System / Light / Dark
-│       ├── platform/    # WKWebView、资源和导航委托
-│       └── views/       # Native Demo、Web Demo、Hybrid 占位、Settings
+│       ├── ipc/         # 可独立测试的协议、状态、静态分发和诊断
+│       ├── platform/    # WKWebView、资源、导航和消息来源校验
+│       └── views/       # Native Demo、Web Demo、Hybrid Demo、Settings
 ├── docs/
 ├── scripts/             # dev.sh、build.sh、bundle.sh、verify-sandbox.sh
 ├── Cargo.toml
@@ -103,6 +104,7 @@ cargo fmt --all -- --check
 cargo check --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+node --test scripts/tests/studio-sdk.test.cjs
 cargo build --workspace --release
 scripts/dev.sh
 scripts/build.sh
@@ -149,10 +151,14 @@ OPENSOLOSTUDIO_SANDBOX_PROBE=only <executable>
 
 ## 当前开发阶段
 
-阶段 00.3 在 Web Demo 内容区嵌入 WKWebView。Native Demo、Sidebar、Toolbar、导航和 Settings 使用 GPUI，Hybrid Demo 保留占位。
+阶段 00.4 在 Hybrid Demo 中组合 GPUI 控件与本地 WKWebView。Rust 持有计数器和有效主题，SDK 维护待响应的 Promise。协议和验收夹具见 `docs/IPC_PROTOCOL.md` 与 `docs/TEST_REPORT.md`。
+
+- 只有内置 Hybrid 入口注册 `WKScriptMessageHandlerWithReply`。从 WebKit 获取实例、主 frame、来源、内容世界和文档 URL，核对当前会话后再分发。Web Demo 的配置继续独立。
+- Hybrid 离页或原生 Reload 时撤销会话并释放 WebView。Shell 保留 Rust Demo 状态。网页内的主文档重新导航也要重新握手。只用固定 JavaScript 入口配合 WebKit 参数传递事件。
+- 五个静态方法的请求限制为 16 KiB，每个会话最多 16 个待处理请求。SDK 默认 4 秒超时。调用和事件约定以 `docs/IPC_PROTOCOL.md` 为准。
 
 - `platform/webview` 集中处理 AppKit 主线程、WebKit 导航、资源响应与释放。每个窗口首次进入 Web Demo 时创建一个实例，离页立即隐藏并交还焦点。GPUI canvas 的逻辑像素对应 AppKit 点。
-- 页面只从 `opensolo://local/` 的固定清单读取。开发可执行文件内嵌字节，签名包从 `Contents/Resources/web/demo` 只读加载。打包缺文件时应显示具体路径并允许重试。
+- 页面只从 `opensolo://local/` 的固定清单读取。开发可执行文件内嵌字节，签名包从 `Contents/Resources/web` 的固定清单只读加载。打包缺文件时应显示具体路径并允许重试。
 - 资源清单、只准入口 URL 的主框架导航策略、响应头 CSP 需同时保留。WebKit 使用非持久数据存储。加入新的资源类型时先验证正常资源和拒绝路径。
 - `Label::new` 默认使用调用位置生成 ID。从同一行创建多个标签时，应使用有稳定 ID 的父级或给各标签不同的 `.id()`，并在辅助功能启用的 debug 构建中检查。
 
@@ -163,7 +169,7 @@ OPENSOLOSTUDIO_SANDBOX_PROBE=only <executable>
 - Projects 业务模块
 - SQLite 业务数据库
 - 远程页面或用户 HTML 加载
-- Native / Web IPC
+- 面向外部内容或插件的 IPC
 - 插件注册和加载系统
 - OpenDesignPortal 集成
 - Git 自动备份
@@ -173,7 +179,7 @@ OPENSOLOSTUDIO_SANDBOX_PROBE=only <executable>
 - 主题持久化
 - 自定义 GPU 渲染后端
 
-不要更换 GPUI，也不要升级 `gpui-kit`。不要为未来阶段创建空 crate、空模块或无调用方的抽象。阶段 00.3 完成后停止，等待 Codex Review。
+不要更换 GPUI，也不要升级 `gpui-kit`。不要为未来阶段创建空 crate、空模块或无调用方的抽象。阶段 00.4 完成后停止，等待 Codex Review。
 
 ## 完成任务后的交付规范
 

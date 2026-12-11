@@ -10,15 +10,17 @@ use objc2_web_kit::{
     WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate,
     WKURLSchemeHandler, WKURLSchemeTask, WKWebView,
 };
+use std::rc::Rc;
 
-use super::{LoadState, resources::Asset};
+use super::{LoadState, bridge::Bridge, resources::Asset};
 
 const CSP: &str = "default-src 'none'; script-src opensolo:; style-src opensolo:; img-src opensolo:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 
 pub(super) struct PagePolicy {
     pub entry: Retained<NSURL>,
     pub assets: Vec<Asset>,
-    pub on_load: Box<dyn Fn(LoadState)>,
+    pub on_load: Rc<dyn Fn(LoadState)>,
+    pub bridge: Option<Retained<Bridge>>,
 }
 
 define_class!(
@@ -103,6 +105,9 @@ define_class!(
                     && action.request().URL().as_deref() == Some(&*self.ivars().entry)
                     && !download
             };
+            if allow && let Some(bridge) = &self.ivars().bridge {
+                bridge.revoke();
+            }
             handler.call((if allow {
                 WKNavigationActionPolicy::Allow
             } else {
@@ -114,27 +119,49 @@ define_class!(
         }
 
         #[unsafe(method(webView:didStartProvisionalNavigation:))]
-        fn started(&self, _: &WKWebView, _: Option<&WKNavigation>) {
+        fn started(&self, _: &WKWebView, navigation: Option<&WKNavigation>) {
+            if let Some(bridge) = &self.ivars().bridge {
+                bridge.started(navigation);
+            }
             (self.ivars().on_load)(LoadState::Loading);
         }
 
         #[unsafe(method(webView:didFinishNavigation:))]
-        fn finished(&self, _: &WKWebView, _: Option<&WKNavigation>) {
+        fn finished(&self, view: &WKWebView, navigation: Option<&WKNavigation>) {
+            if let Some(bridge) = &self.ivars().bridge {
+                if !bridge.is_current(navigation) {
+                    return;
+                }
+                bridge.finished(view, navigation);
+            }
             (self.ivars().on_load)(LoadState::Ready);
         }
 
         #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
-        fn provisional_failure(&self, _: &WKWebView, _: Option<&WKNavigation>, error: &NSError) {
-            self.failed(error);
+        fn provisional_failure(
+            &self,
+            _: &WKWebView,
+            navigation: Option<&WKNavigation>,
+            error: &NSError,
+        ) {
+            self.failed(navigation, error);
         }
 
         #[unsafe(method(webView:didFailNavigation:withError:))]
-        fn navigation_failure(&self, _: &WKWebView, _: Option<&WKNavigation>, error: &NSError) {
-            self.failed(error);
+        fn navigation_failure(
+            &self,
+            _: &WKWebView,
+            navigation: Option<&WKNavigation>,
+            error: &NSError,
+        ) {
+            self.failed(navigation, error);
         }
 
         #[unsafe(method(webViewWebContentProcessDidTerminate:))]
         fn terminated(&self, _: &WKWebView) {
+            if let Some(bridge) = &self.ivars().bridge {
+                bridge.revoke();
+            }
             (self.ivars().on_load)(LoadState::Failed("Web content process exited".into()));
         }
     }
@@ -146,10 +173,16 @@ impl PageDelegate {
         unsafe { msg_send![super(this), init] }
     }
 
-    fn failed(&self, error: &NSError) {
+    fn failed(&self, navigation: Option<&WKNavigation>, error: &NSError) {
         // A reload can cancel its predecessor without failing the new load.
         if error.code() == NSURLErrorCancelled && *error.domain() == *unsafe { NSURLErrorDomain } {
             return;
+        }
+        if let Some(bridge) = &self.ivars().bridge {
+            if !bridge.is_current(navigation) {
+                return;
+            }
+            bridge.revoke();
         }
         (self.ivars().on_load)(LoadState::Failed(error.localizedDescription().to_string()));
     }

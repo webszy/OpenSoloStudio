@@ -1,10 +1,10 @@
 # OpenSoloStudio
 
-OpenSoloStudio 是面向独立开发者和一人公司的个人开发管理工作台。首发平台是 macOS。当前仓库完成到阶段 00.3，WKWebView 基础集成。没有业务功能。
+OpenSoloStudio 是面向独立开发者和一人公司的个人开发管理工作台。首发平台是 macOS。当前阶段为 00.4，Hybrid Demo 提供原生与本地网页双向通信。
 
 ## 当前阶段
 
-阶段 00.3 在原有 GPUI 窗口的内容区嵌入 macOS WKWebView。
+在 Sidebar 选择 **Hybrid Demo**。上方的 GPUI 控件和下方的 WKWebView 共用 Rust 计数器。两侧均可 Increment，原生 Reset 会通知网页。网页的 Echo、主题事件和当前连接状态可直接在窗口内验证。
 
 已完成的范围：
 
@@ -13,10 +13,10 @@ OpenSoloStudio 是面向独立开发者和一人公司的个人开发管理工�
 - 左侧 Sidebar、内容区 Toolbar，以及随窗口伸缩的内容区。Sidebar 可以收起。
 - Native Demo 提供原生控件与键盘输入验证。
 - System、Light、Dark 主题。默认跟随系统，不保存到磁盘。
-- Web Demo 使用随应用分发的 HTML、CSS、JavaScript 和 SVG。计数器和输入内容会保留到 Reload 或关闭窗口。Hybrid Demo 保留占位。
+- Web Demo 使用随应用分发的 HTML、CSS、JavaScript 和 SVG。计数器和输入内容会保留到 Reload 或关闭窗口。独立 Web Demo 使用无 IPC 处理器的配置。
 - App Sandbox 的 `Info.plist`、`Entitlements.plist`，以及可重复执行的打包签名脚本
 
-原生与 Web 双向 IPC、用户 HTML 导入、数据库和业务模块留给后续单独的阶段。当前等待 Codex Review。
+Hybrid Demo 提供五个静态方法。页面重载或离开时撤销会话，重新进入后再向 Rust 读取状态。IPC log 在内存中保留最近 32 项。[IPC 协议与 SDK 用法](docs/IPC_PROTOCOL.md)
 
 ## 技术栈
 
@@ -34,7 +34,7 @@ OpenSoloStudio 是面向独立开发者和一人公司的个人开发管理工�
 
 ## 环境
 
-阶段 00.1 至 00.3 在 Apple Silicon、macOS 27.0.1、Xcode SDK 27.2 上验证。
+阶段 00.1 至 00.4 在 Apple Silicon、macOS 27.0.1、Xcode SDK 27.2 上验证。
 
 开始前这台机器的默认 Rust 是 1.98.0。GPUI Kit 0.13 依赖的 `gpui-pre-macros` 使用 Rust 1.100 才稳定的 `str::trim_prefix`，所以工具链固定为 1.100.1。进入仓库后 `rustup` 会按 `rust-toolchain.toml` 选择它。
 
@@ -58,12 +58,13 @@ cargo fmt --all -- --check
 cargo check --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+node --test scripts/tests/studio-sdk.test.cjs
 cargo build --workspace --release
 ```
 
 签名包已实测中文拼音组字、切页、缩放、重载、移动后的启动及越界资源拒绝。开发版从可执行文件读取内嵌资源。离线验收对单独的 WebKit 数据存储模拟断网。命令、对照条件和限制见 [测试报告](docs/TEST_REPORT.md)。
 
-![签名包中的 Web Demo，计数为 1，中文输入框显示“你好”](docs/screenshots/00.3-web-demo.jpg)
+![签名包中的 Hybrid Demo。原生与 Web 计数均为 2，Rust 回显“你好”](docs/screenshots/00.4-hybrid.jpg)
 
 启动开发窗口：
 

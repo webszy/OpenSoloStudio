@@ -1,3 +1,3 @@
 mod webview;
 
-pub(crate) use webview::{LoadState, Resource, WebViewHost};
+pub(crate) use webview::{HybridChannel, LoadState, Pending, Resource, WebViewHost};

@@ -10,7 +10,7 @@ use gpui_kit::{
 use crate::PRODUCT_NAME;
 use crate::shell::{AppShell, SIDEBAR_WIDTH};
 
-pub const PHASE_LABEL: &str = "Phase 00.3 · WKWebView";
+pub const PHASE_LABEL: &str = "Phase 00.4 · Hybrid IPC";
 
 const WINDOW_MIN_WIDTH: f32 = 840.;
 const WINDOW_MIN_HEIGHT: f32 = 560.;
@@ -52,6 +52,6 @@ mod tests {
 
     #[test]
     fn phase_label_identifies_this_stage() {
-        assert!(PHASE_LABEL.contains("00.3"));
+        assert!(PHASE_LABEL.contains("00.4"));
     }
 }

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hybrid Demo</title>
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="../sdk/transports/wkwebview.js"></script>
+  <script defer src="../sdk/studio.js"></script>
+  <script defer src="main.js"></script>
+</head>
+<body>
+  <main>
+    <header><h1>Web client</h1><output id="connection" role="status">Connecting</output></header>
+    <div class="controls">
+      <section class="counter">
+        <h2>Rust counter</h2>
+        <output id="counter">—</output>
+        <button id="increment" type="button" disabled>Increment</button>
+      </section>
+      <form id="echo-form">
+        <label for="message">Echo to Rust</label>
+        <input id="message" type="text" placeholder="Type a message" maxlength="2048" autocomplete="off">
+        <button id="send" disabled>Send</button>
+      </form>
+    </div>
+    <dl>
+      <div><dt>Native response</dt><dd id="response" aria-live="polite">—</dd></div>
+      <div><dt>Native event</dt><dd id="event" aria-live="polite">—</dd></div>
+    </dl>
+    <footer><span id="version">OpenSoloStudio</span><span id="theme">Theme —</span></footer>
+  </main>
+</body>
+</html>

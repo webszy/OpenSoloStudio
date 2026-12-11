@@ -4,6 +4,7 @@
 //! application home directory. Business features stay out of this stage.
 
 mod app;
+mod ipc;
 mod navigation;
 mod platform;
 mod shell;

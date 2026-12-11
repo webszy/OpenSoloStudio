@@ -428,3 +428,82 @@ WindowServer 报告主显示器 1920 × 1080 逻辑点，对应 3840 × 2160 像
 | 关闭最后一个窗口，检查启动会话和日志 | PASS，会话退出码为 0。`webview: created` 和 `webview: released` 各出现一次。该轮也出现了上文记录的输入法系统日志。 |
 
 用 `diff -rq` 比较工作区交付包与移动包，两个目录的文件内容一致。`shasum -a 256` 返回的签名可执行文件摘要均为 `1094b0dd6d556912a934808722a5ad275b7ae00d91845bc269d7c667a334398d`。
+
+## Phase 00.4 · Hybrid UI 与 IPC（2026-12-12）
+
+环境为 Apple Silicon、macOS 27.0.1（26A434）、macOS SDK 27.2、Rust/Cargo 1.100.1 和 Node.js 24.19.0。运行在默认的 gpui-pre 0.3.16 / Metal 后端。主屏幕为 1920 × 1080 逻辑点、3840 × 2160 物理像素。应用版本为 0.1.0，IPC 版本为 1。
+
+### 工程检查
+
+| 命令 | 结果 | 观测 |
+| --- | --- | --- |
+| `cargo fmt --all -- --check`、`cargo check --workspace` | PASS | 工作区与单独导出的阶段源码均通过。 |
+| `cargo clippy --workspace --all-targets -- -D warnings` | PASS | 对全部 targets 检查通过。 |
+| `cargo test --workspace` | PASS | 13 项通过。覆盖请求编解码、错误信封、UTF-8 字节上限、特殊字符回显、计数修改与溢出、相同待处理 ID 和并发上限，并包含既有阶段回归用例。 |
+| `node --test scripts/tests/studio-sdk.test.cjs` | PASS | 5 项通过。直接加载交付的 SDK 和适配器，用替代时钟与消息通道验证乱序、ID 不匹配、重复与迟到响应、超时、并发上限、事件订阅、离页清理和重连。 |
+| `cargo build --workspace --release`、`scripts/build.sh`、`scripts/bundle.sh` | PASS | 独立阶段源码和工作区均完成 release 构建，生成本地 ad-hoc 签名包。 |
+| `scripts/verify-sandbox.sh` | PASS | 工作区最终包和独立阶段包均通过 `codesign --verify --strict`、完整 entitlement 字典和容器文件回读。签名包含 `app-sandbox`、`network.client` 两项，探针打印 `sandbox-probe: status=ok`。 |
+| `scripts/dev.sh` | PASS | WindowServer 报告未沙箱开发进程的可见窗口为 1120 × 792 点。 |
+
+### H-01 至 H-20
+
+桌面交互使用签名应用。协议夹具由 `scripts/prepare-hybrid-test.sh` 从发布包复制并重新签名，只替换副本中的网页脚本。断网、执行前延迟、连续缩放和末轮自动操作使用单独构建的验收程序。下表注明各项观测的来源。
+
+| ID | 结果 | 操作与观测 |
+| --- | --- | --- |
+| H-01 同窗混合布局 | PASS | 从 Sidebar 打开 Hybrid Demo，同窗显示原生 Toolbar、Rust 计数、IPC log 和网页。两侧均显示 Connected，网页显示 OpenSoloStudio 0.1.0、IPC 1。 |
+| H-02 Web → Rust 请求 | PASS | 点击网页 Increment、输入“你好”并点 Send。宿主记录 `demo.increment` 和 `demo.echo` 的 ID、结果及耗时。 |
+| H-03 Rust → Web 响应 | PASS | 网页 Native response 显示“你好”。真实 WebKit 夹具还核对了带引号、反斜杠、中文和 emoji 的逐字回显。 |
+| H-04 Rust → Web 事件 | PASS | 原生 Increment 后网页显示 `demo.counter.changed` 和新值。改变有效主题后网页显示 `app.theme.changed`。 |
+| H-05 双向状态 | PASS | 先后操作两侧 Increment，原生与网页均显示 2。原生 Reset 使两侧归零。末轮自动验收逐步读取 DOM 和 Rust 计数复核。 |
+| H-06 主题同步 | PASS | 在原生主题菜单选择 Light，网页样式、Theme 和事件随之改变。从 Settings 切换主题再回 Hybrid，网页读取到新的有效主题。 |
+| H-07 并发与乱序 | PASS | 真实 WebKit 同时返回三条 Echo。测试适配器把其中一条已收到的真实回复延后 150 ms 交给 SDK，三个 Promise 均收到自己的文本。 |
+| H-08 超时和错误处理 | PASS | 夹具把真实回复延后 4.5 秒，SDK 在 4 秒返回 `TIMEOUT`，下一次 `app.getInfo` 成功。另一个签名夹具在握手中故意报错，原生显示 `IPC handshake failed. Reload the WebView to retry.`，原生计数仍能从 0 增至 1。 |
+| H-09 非法调用 | PASS | 真实处理器拒绝无效 JSON、超过 16 KiB 的多字节文本、版本 2、未注册方法和多余参数。宿主诊断中可见 `INVALID_REQUEST`、`UNSUPPORTED_VERSION`、`METHOD_NOT_FOUND`、`INVALID_PARAMS`。 |
+| H-10 来源与权限 | PASS | 可信主文档的 `app.getInfo` 成功。子 frame 即使携带当前令牌也收到 `PERMISSION_DENIED`。普通 Web Demo 报告无特权处理器。点击外部导航链接后页面留在原处，委托记录 `webview: navigation denied`。 |
+| H-11 Reload 恢复 | PASS | 原生 Reload 释放并重建视图，网页重新握手并查询状态，计数恢复为 2。另在同一 WKWebView 中执行 `location.reload()`，新文档读取 Rust 状态，旧令牌被拒绝。 |
+| H-12 离页清理 | PASS | 在页内重载时，等待中的 Promise 收到 `DISCONNECTED`。独立夹具把计数请求推迟 3 秒，其间切页再返回。执行前记录 `document active=false`，新页计数保持 0。 |
+| H-13 原生浮层 | PASS | 打开 Theme 下拉菜单和 IPC log 对话框时网页暂时隐藏，选择或关闭后恢复。IPC log 的 tooltip 在原生区域可见。跨入网页区域的 tooltip 叠放仍待验证。 |
+| H-14 Retina、裁剪与缩放 | PASS | 签名应用完成侧栏收展和窗口缩放。独立验收包在 2× 主屏进行了两轮各 60 次连续尺寸采样，两轮均为 `mismatches=0`。最小窗口的网页视口为 608 × 375 点，长 Echo 触发 DOM 滚动事件，`scrollY=628`，页脚可见。 |
+| H-15 焦点与中文输入 | PASS | 点击网页输入框并逐键输入拼音，观察组字，按空格上屏“你好”，再通过 Send 取得 Rust 回显。随后原生工具区仍可操作。 |
+| H-16 连续切页与释放 | PASS | 桌面交互连续切页 50 次。包含额外 Reload 和普通 Web Demo 在内的整轮运行中，日志 `webview: created` 与 `webview: released` 各 29 次。返回 Hybrid 后重新连接。 |
+| H-17 离线运行 | PASS（WebKit 会话） / NOT TESTED（整机物理断网） | 独立签名验收包内，共用同一数据存储的 HTTPS 对照请求报 `NSURLErrorDomain -1009`，本地网页仍能握手、回显中文并在 Reload 后重连。 |
+| H-18 发布打包与签名 | PASS | 最终包包含 Hybrid、SDK、普通 Web Demo 的本地资源。严格签名校验通过，交付二进制身份的复核见下文。 |
+| H-19 签名沙箱 IPC | PASS | 沙箱容器探针成功。签名包的交互截图同时显示双向计数、Echo 和事件。相同权限的验收包复测了真实 WebKit 调用与拒绝路径。 |
+| H-20 前置阶段回归 | PASS | 从 Native Demo 启动，切入普通 Web Demo，按钮把该页计数从 0 改为 1。Settings 切换主题后返回 Hybrid 正常。独立开发版和沙箱验收包关闭最后窗口后均以 0 退出。 |
+
+[Hybrid 计数与中文回显](screenshots/00.4-hybrid.jpg) · [拼音组字](screenshots/00.4-ime.jpg) · [主题事件](screenshots/00.4-light.jpg) · [主题菜单](screenshots/00.4-menu.jpg) · [IPC log 对话框](screenshots/00.4-dialog.jpg) · [原生 tooltip](screenshots/00.4-tooltip.jpg)
+
+[协议和权限对照](screenshots/00.4-policy.jpg) · [同视图文档重载](screenshots/00.4-document.jpg) · [普通视图权限对照](screenshots/00.4-ordinary.jpg) · [会话断网下的网页](screenshots/00.4-offline.jpg)
+
+### 复测步骤与诊断
+
+```bash
+scripts/bundle.sh
+scripts/verify-sandbox.sh
+open -n -W dist/OpenSoloStudio.app
+fixture="$(scripts/prepare-hybrid-test.sh)"
+open -n -W --stderr "${fixture%/*}/hybrid.log" "$fixture"
+```
+
+在正式包中进入 Hybrid Demo，依次点击原生与网页 Increment，发送 Echo，再操作主题、Reload 和 Reset。在协议夹具中进入同一页可看到 11 项检查的逐项结果。点击 Test external navigation 和 Test document reload 后，核对旧令牌拒绝、待处理 Promise 取消和新文档读取状态三项结果。切到 Web Demo 查看对照文案。
+
+末轮自动验收在独立的调试和签名 release 构建中驱动同一 Shell、Rust Host、WebKit 配置和 SDK，读取真实 DOM 和 Rust 状态。两个构建均观察到网页 Increment 为 1、原生 Increment 后为 2、Reload 后为 2、Reset 后为 0、普通网页计数为 1，以及带 emoji 的中文回显。协议夹具的 11 项初始检查、3 项重载检查与普通视图对照均通过。拒绝日志只包含接入阶段、可用的 ID、错误码和耗时。
+
+会话断网夹具在非持久的 `WKWebsiteDataStore` 上设置一个拒绝连接的本地 SOCKSv5 端点并禁止直连回退。对照 WebView 复用该数据存储。连续缩放夹具检查网页的左、右、下边界及给原生工具区预留的高度，容差 1 点。延迟夹具在调度给 Rust 状态机之前等待。
+
+```text
+offline-control: denied NSURLErrorDomain -1009
+layout-end: measured=60 mismatches=0 backingScale=2.0
+fixture: dispatch resumed, document active=false
+runtime-check PASS ordinary increment 1, no handler
+runtime-check PASS scroll event, y=628 viewport=608x375
+```
+
+| 复核项 | 结果 | 记录 |
+| --- | --- | --- |
+| 构建最初的延迟验收夹具 | FAIL → PASS | 首次编译找不到 `gpui_kit::Timer`。改用已锁定 GPUI 的 `background_executor().timer(...)` 后，完成切页时的延迟请求验证。 |
+| 多个临时工作区共用 Cargo 输出目录后的首次复打包 | FAIL → PASS | `dwarfdump --uuid` 和验收入口字符串检查发现一次打包取到了测试二进制。强制从工作区重编译 debug、release 并打包后，正式包的 Mach-O UUID 与创建末轮夹具前保留的发布二进制一致，均为 `DAA75323-50B3-3999-984F-67E3FEA6313E`。最终 debug、发布包、独立阶段包均未检出验收入口标记，最终包再次通过严格签名和容器探针。 |
+| 末轮在标准开发包与发布包上重复桌面点击 | NOT TESTED | 两个窗口均由 WindowServer 报告为 1120 × 792 点且可见，桌面会话已锁定，驱动返回 `cgWindowNotFound`。桌面点击与截图来自此前的签名包运行，末轮程序化验证来自独立验收构建。 |
+
+**NOT TESTED** 的扩展场景包括整机物理断网、跨不同缩放比例的显示器拖动、VoiceOver 实际朗读、纯键盘穿越原生与网页的完整顺序、跨网页边缘的 tooltip、长时间驻留的内存回收。当前页面切换数据只统计短时创建与释放次数。后续 GPU 对照场景见 [路线图](ROADMAP.md)。

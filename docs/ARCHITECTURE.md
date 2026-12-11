@@ -1,6 +1,6 @@
 # Architecture
 
-阶段 00.3 在阶段 00.2 的原生壳内增设本地 Web Demo。
+原生 GPUI 壳承载独立 Web Demo 和具备双向 IPC 的 Hybrid Demo。
 
 ## 运行时
 
@@ -53,11 +53,11 @@ apps/macos (opensolo-studio)
 
 `navigation::Page` 只有四项：Native Demo、Web Demo、Hybrid Demo、Settings。没有路由表，也没有插件加载。
 
-`NativeDemo` 在 `AppShell::new` 里创建一次，切页时保留同一个 entity，因此输入内容和选择不会因为离开页面而重建。页面上显示一个递增的 instance 编号，用来人工确认这一点。Web Demo 延迟创建独立 entity。Hybrid 和 Settings 是纯渲染函数。
+`NativeDemo` 在 `AppShell::new` 里创建一次，切页时保留同一个 entity，因此输入内容和选择不会因为离开页面而重建。页面上显示一个递增的 instance 编号，用来人工确认这一点。Web Demo 延迟创建独立 entity。Hybrid Demo 的 entity 保留 Rust 状态，每次进入页面时创建新的 WKWebView。Settings 由原生渲染函数生成。
 
 Native Demo 使用 GPUI Kit 0.13 里真实存在的组件：`Label`、`Button`、`Icon`、`Input`、`Checkbox`、`Switch`、`Select`、tooltip、`dropdown_menu`、`open_dialog`、`overflow_scrollbar`、`Separator`。不支持的能力直接不包装成假组件。单行 `Input::tab_index` 在这个版本里不会作用到渲染结果，Tab 顺序写在输入状态的 `FocusHandle` 上。`Input` 没有 `tab_stop`。
 
-Hybrid Demo 保留占位。Settings 用三个按钮切换主题。
+Hybrid Demo 上方为原生控件，下方为 WKWebView。Settings 用三个按钮切换主题。
 
 ## 主题
 
@@ -85,7 +85,20 @@ GPUI Kit 0.13 的官方指南推荐实验包 `gpui-webview` 0.13.0。该包默�
 - `views/web_demo.rs` 声明入口和四项资源。Cargo 单独运行时使用 `include_bytes!`，正式包从可执行文件相邻的 `Contents/Resources/web/demo` 读取同一套文件。缺失资源或意外符号链接会使创建失败，原生状态栏显示具体资源名，Reload 可重试。
 - `WKURLSchemeHandler` 精确匹配 `opensolo://local/` 下清单中的完整 GET URL，在主线程同步返回相应 MIME 和数据。URL 请求不能拼成文件系统路径。WebKit 不接收本地目录读取授权。
 - 导航委托只放行固定入口的主框架导航，拒绝其他地址、新窗口和下载动作。资源响应携带 CSP，以 `default-src 'none'` 为默认值，只对内部 scheme 放行脚本、样式和图片，禁止连接、子框架、表单提交与修改 base URI。资源策略直接来自原生响应头。
-- 使用非持久 WebKit 数据存储。此策略适用于应用自带页面。用户导入、IPC 和脚本桥接需要新的安全设计。
+- 使用非持久 WebKit 数据存储。此策略适用于应用自带页面。用户导入内容需要另外的隔离设计。Hybrid 的权限只分配给单独配置的内置主文档。
+
+## Hybrid UI 和 IPC
+
+`AppShell` 管理当前页面与应用主题。`HybridDemo` 持有平台无关的 `DemoHost` 和每次挂载的 WebView。原生 Increment、Reset 与网页 Increment 调用同一个 Rust 状态对象。每次变更递增修订号，网页用修订号避免较早的快照覆盖刚收到的事件。
+
+1. WebKit 完成可信主文档导航后，Rust 建立文档会话。SDK 通过 WebKit 异步回复接口确认就绪，然后并发读取计数、版本和有效主题。
+2. Web SDK 为每个请求分配 ID 和 Promise。WK 适配器附加当前会话标识，将 JSON 字符串交给 `studio` 处理器。Rust 原生层验证消息所属的 WKWebView、frame、origin、文档地址与会话，再对请求限流并投递至 GPUI 前台。短小的 Demo 方法串行执行。
+3. `ipc` 静态分发五个方法，经原始文档的 WebKit reply block 返回一个 JSON 响应。原生操作或 Web 调用造成状态变化时，Host 以固定脚本和 WebKit 参数字典发送事件。JS 业务页面只引用 `studio`。
+4. 原生 Reload 和离页时立即撤销会话、移除消息处理器并释放 WKWebView。页内重载根据 WKNavigation 身份更新会话。排队的 Rust 调用执行前再次检查文档是否有效，SDK 在 `pagehide` 清理定时器、Promise 与监听器。
+
+原生主题菜单与 IPC 日志对话框打开时，布局层暂时隐藏 WebView。关闭浮层时恢复原文档。当前日志按钮的 tooltip 出现在原生区域。跨越网页边界的任意浮层合成与不同显示器的动态缩放列入 00.5 对照场景。[协议与错误码](IPC_PROTOCOL.md) · [路线图](ROADMAP.md)
+
+`serde` 1.0.230 和 `serde_json` 1.0.157 成为应用直接依赖，均来自已有锁文件。`objc2-web-kit` 0.3.2 启用消息、内容世界与来源相关绑定。Hybrid 运行时检查 macOS 11 的公开 API；本机签名运行使用上一阶段验证的两项 entitlement。
 
 ## 沙箱
 

@@ -7,22 +7,12 @@ use gpui_kit::{Window, canvas};
 use crate::platform::{LoadState, Resource, WebViewHost};
 use crate::theme::ShellMetrics;
 
-macro_rules! asset {
-    ($file:literal, $mime:literal) => {
-        Resource {
-            path: concat!("web/demo/", $file),
-            mime: $mime,
-            embedded: include_bytes!(concat!("../../resources/web/demo/", $file)),
-        }
-    };
-}
-
 const ENTRY: &str = "web/demo/index.html";
 const ASSETS: &[Resource] = &[
-    asset!("index.html", "text/html; charset=utf-8"),
-    asset!("styles.css", "text/css; charset=utf-8"),
-    asset!("main.js", "text/javascript; charset=utf-8"),
-    asset!("assets/workspace.svg", "image/svg+xml"),
+    web_asset!("demo/index.html", "text/html; charset=utf-8"),
+    web_asset!("demo/styles.css", "text/css; charset=utf-8"),
+    web_asset!("demo/main.js", "text/javascript; charset=utf-8"),
+    web_asset!("demo/assets/workspace.svg", "image/svg+xml"),
 ];
 
 pub struct WebDemo {
@@ -86,7 +76,7 @@ impl Render for WebDemo {
         let entity = cx.entity();
         let status = match &self.state {
             LoadState::Loading => "Loading local page…".to_string(),
-            LoadState::Ready => "Local page loaded".to_string(),
+            LoadState::Ready | LoadState::Connected => "Local page loaded".to_string(),
             LoadState::Failed(reason) => reason.clone(),
         };
         let reload = Button::new("web-reload")

@@ -1,5 +1,8 @@
+mod bridge;
 mod delegate;
 mod resources;
+
+use std::rc::Rc;
 
 use gpui_kit::{Bounds, Pixels, Window};
 use objc2::rc::{Retained, Weak};
@@ -9,15 +12,18 @@ use objc2_app_kit::{
     NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSView,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest, ns_string};
-use objc2_web_kit::{WKWebView, WKWebViewConfiguration, WKWebsiteDataStore};
+use objc2_web_kit::{WKContentWorld, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
+use bridge::{Bridge, HYBRID_ENTRY};
+pub(crate) use bridge::{HybridChannel, Pending};
 use delegate::{PageDelegate, PagePolicy};
 pub(crate) use resources::Resource;
 
 pub(crate) enum LoadState {
     Loading,
     Ready,
+    Connected,
     Failed(String),
 }
 
@@ -27,6 +33,7 @@ pub(crate) struct WebViewHost {
     entry: Retained<NSURL>,
     // WKNavigationDelegate is weak. The delegate never owns the view or its GPUI entity.
     _delegate: Retained<PageDelegate>,
+    bridge: Option<Retained<Bridge>>,
     dark: Option<bool>,
 }
 
@@ -36,6 +43,34 @@ impl WebViewHost {
         entry_path: &str,
         resources: &[Resource],
         on_load: impl Fn(LoadState) + 'static,
+    ) -> Result<Self, String> {
+        Self::build(window, entry_path, resources, Rc::new(on_load), None)
+    }
+
+    pub fn hybrid(
+        window: &Window,
+        resources: &[Resource],
+        on_load: impl Fn(LoadState) + 'static,
+        channel: HybridChannel,
+    ) -> Result<Self, String> {
+        if !objc2::available!(macos = 11.0) {
+            return Err("Hybrid IPC requires macOS 11 or later".into());
+        }
+        Self::build(
+            window,
+            HYBRID_ENTRY,
+            resources,
+            Rc::new(on_load),
+            Some(channel),
+        )
+    }
+
+    fn build(
+        window: &Window,
+        entry_path: &str,
+        resources: &[Resource],
+        on_load: Rc<dyn Fn(LoadState)>,
+        channel: Option<HybridChannel>,
     ) -> Result<Self, String> {
         let mtm = MainThreadMarker::new().ok_or("WebKit requires the main thread")?;
         let handle = HasWindowHandle::window_handle(window).map_err(|e| e.to_string())?;
@@ -55,18 +90,30 @@ impl WebViewHost {
         }
         let entry =
             NSURL::URLWithString(&NSString::from_str(&entry_url)).ok_or("Invalid web entry URL")?;
+        let bridge =
+            channel.map(|channel| Bridge::new(mtm, entry.clone(), channel, on_load.clone()));
         let delegate = PageDelegate::new(
             mtm,
             PagePolicy {
                 entry: entry.clone(),
                 assets,
-                on_load: Box::new(on_load),
+                on_load,
+                bridge: bridge.clone(),
             },
         );
         // Configure storage and register the scheme exactly once, before creating the view.
         let view = unsafe {
             let config = WKWebViewConfiguration::new(mtm);
             config.setWebsiteDataStore(&WKWebsiteDataStore::nonPersistentDataStore(mtm));
+            if let Some(bridge) = &bridge {
+                config
+                    .userContentController()
+                    .addScriptMessageHandlerWithReply_contentWorld_name(
+                        ProtocolObject::from_ref(&**bridge),
+                        &WKContentWorld::pageWorld(mtm),
+                        ns_string!("studio"),
+                    );
+            }
             config.setURLSchemeHandler_forURLScheme(
                 Some(ProtocolObject::from_ref(&*delegate)),
                 ns_string!("opensolo"),
@@ -79,6 +126,9 @@ impl WebViewHost {
             view.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));
             view
         };
+        if let Some(bridge) = &bridge {
+            bridge.bind(&view);
+        }
         view.setHidden(true);
         // Attach to the window's content view alongside the GPUI drawing surface.
         content.addSubview(&view);
@@ -88,16 +138,26 @@ impl WebViewHost {
             parent: Weak::new(parent),
             entry,
             _delegate: delegate,
+            bridge,
             dark: None,
         })
     }
 
     pub fn reload(&self) -> Result<(), String> {
+        if let Some(bridge) = &self.bridge {
+            bridge.revoke();
+        }
         // Always start at the trusted entry, including after a provisional load failure.
         let request = NSURLRequest::requestWithURL(&self.entry);
         unsafe { self.view.loadRequest(&request) }
             .map(|_| ())
             .ok_or_else(|| "WebKit could not start the local page request".into())
+    }
+
+    pub fn send(&self, event: &crate::ipc::Event) -> bool {
+        self.bridge
+            .as_ref()
+            .is_some_and(|bridge| bridge.send(&self.view, event))
     }
 
     pub fn layout(&mut self, bounds: Bounds<Pixels>, dark: bool) {
@@ -163,6 +223,16 @@ impl WebViewHost {
 impl Drop for WebViewHost {
     fn drop(&mut self) {
         unsafe {
+            if let Some(bridge) = &self.bridge {
+                bridge.revoke();
+                self.view
+                    .configuration()
+                    .userContentController()
+                    .removeScriptMessageHandlerForName_contentWorld(
+                        ns_string!("studio"),
+                        &WKContentWorld::pageWorld(self.view.mtm()),
+                    );
+            }
             self.view.setNavigationDelegate(None);
             self.view.stopLoading();
         }

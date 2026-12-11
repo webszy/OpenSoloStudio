@@ -9,7 +9,7 @@ use gpui_kit::{AnyElement, App, ClickEvent, Entity, FocusHandle, Subscription, W
 
 use crate::navigation::Page;
 use crate::theme::{self, ShellMetrics, ThemeChoice, ThemePreference};
-use crate::views::{self, NativeDemo, WebDemo};
+use crate::views::{self, HybridDemo, NativeDemo, WebDemo};
 
 pub(crate) const SIDEBAR_WIDTH: f32 = sidebar::WIDTH;
 
@@ -23,6 +23,7 @@ pub struct AppShell {
     content_focus: FocusHandle,
     native_demo: Entity<NativeDemo>,
     web_demo: Option<Entity<WebDemo>>,
+    hybrid: Option<Entity<HybridDemo>>,
     _system_appearance: Subscription,
 }
 
@@ -34,6 +35,7 @@ impl AppShell {
             this.system_appearance = theme::appearance_name(window.appearance());
             if this.theme == ThemePreference::System {
                 theme::apply(ThemePreference::System, window, cx);
+                this.sync_hybrid_theme(cx);
             }
             cx.notify();
         });
@@ -46,6 +48,7 @@ impl AppShell {
             content_focus: cx.focus_handle(),
             native_demo,
             web_demo: None,
+            hybrid: None,
             _system_appearance: subscription,
         }
     }
@@ -59,9 +62,21 @@ impl AppShell {
         {
             web.read(cx).hide();
         }
+        if self.page == Page::HybridDemo
+            && let Some(hybrid) = &self.hybrid
+        {
+            hybrid.update(cx, |page, _| page.leave());
+        }
         if page == Page::WebDemo {
             self.web_demo
                 .get_or_insert_with(|| cx.new(|cx| WebDemo::new(window, cx)));
+        }
+        if page == Page::HybridDemo {
+            let choose = Self::theme_choice(cx);
+            let dark = cx.theme().mode.is_dark();
+            self.hybrid
+                .get_or_insert_with(|| cx.new(|_| HybridDemo::new(dark, choose)))
+                .update(cx, |page, cx| page.open(window, cx));
         }
         self.page = page;
         // Move focus off the page that is about to unmount.
@@ -82,7 +97,24 @@ impl AppShell {
     ) {
         self.theme = preference;
         theme::apply(preference, window, cx);
+        self.sync_hybrid_theme(cx);
         cx.notify();
+    }
+
+    fn sync_hybrid_theme(&self, cx: &mut App) {
+        let dark = cx.theme().mode.is_dark();
+        if let Some(page) = &self.hybrid {
+            page.update(cx, |page, cx| page.sync_theme(dark, cx));
+        }
+    }
+
+    fn theme_choice(cx: &Context<Self>) -> ThemeChoice {
+        let shell = cx.weak_entity();
+        Rc::new(move |preference, window, cx| {
+            shell
+                .update(cx, |this, cx| this.set_theme(preference, window, cx))
+                .ok();
+        })
     }
 
     fn content(&self, metrics: ShellMetrics, on_theme: ThemeChoice, cx: &App) -> AnyElement {
@@ -94,7 +126,12 @@ impl AppShell {
                 .expect("Web Demo mounted")
                 .clone()
                 .into_any_element(),
-            Page::HybridDemo => views::hybrid_demo(metrics).into_any_element(),
+            Page::HybridDemo => self
+                .hybrid
+                .as_ref()
+                .expect("Hybrid Demo mounted")
+                .clone()
+                .into_any_element(),
             Page::Settings => views::settings(
                 self.theme,
                 self.system_appearance,
@@ -122,12 +159,7 @@ impl Render for AppShell {
         let on_toggle = move |_: &ClickEvent, _window: &mut Window, cx: &mut App| {
             shell.update(cx, |this, cx| this.toggle_sidebar(cx)).ok();
         };
-        let shell = cx.entity().downgrade();
-        let on_theme: ThemeChoice = Rc::new(move |preference, window, cx| {
-            shell
-                .update(cx, |this, cx| this.set_theme(preference, window, cx))
-                .ok();
-        });
+        let on_theme = Self::theme_choice(cx);
 
         h_flex()
             .size_full()
