@@ -1,16 +1,18 @@
 # OpenSoloStudio
 
-OpenSoloStudio 是面向独立开发者和一人公司的个人开发管理工作台。首发平台是 macOS。当前仓库只完成阶段 00.1：验证本地优先的原生技术栈，不包含业务功能。
+OpenSoloStudio 是面向独立开发者和一人公司的个人开发管理工作台。首发平台是 macOS。当前仓库完成到阶段 00.2：原生 App Shell。没有业务功能。
 
 ## 当前阶段
 
-阶段 00.1：项目初始化。
+阶段 00.2：原生界面骨架。
 
 已完成的范围：
 
 - Cargo workspace，仅包含 macOS 应用 `opensolo-studio`
 - GPUI 原生窗口，标题为 OpenSoloStudio，使用系统标题栏，可缩放。关闭最后一个窗口会退出应用，再次启动会打开新窗口。
-- GPUI Kit 组件跟随系统浅色和深色外观
+- 左侧 Sidebar、内容区 Toolbar，以及随窗口伸缩的内容区。Sidebar 可以收起。
+- 四个验证页：Native Demo、Web Demo、Hybrid Demo、Settings。后两页只是占位。
+- System、Light、Dark 主题。默认跟随系统，不保存到磁盘。
 - App Sandbox 的 `Info.plist`、`Entitlements.plist`，以及可重复执行的打包签名脚本
 
 本阶段明确不做 Projects、SQLite、WebView、插件、账号、云同步和其他平台客户端。下一阶段要等 Codex Review，不会从这里自动开始。
@@ -30,7 +32,7 @@ OpenSoloStudio 是面向独立开发者和一人公司的个人开发管理工�
 
 ## 环境
 
-阶段 00.1 在 Apple Silicon、macOS 27.0.1、Xcode SDK 27.2 上初始化。
+阶段 00.1 和 00.2 都在 Apple Silicon、macOS 27.0.1、Xcode SDK 27.2 上验证。
 
 开始前这台机器的默认 Rust 是 1.98.0。GPUI Kit 0.13 依赖的 `gpui-pre-macros` 使用 Rust 1.100 才稳定的 `str::trim_prefix`，所以工具链固定为 1.100.1。进入仓库后 `rustup` 会按 `rust-toolchain.toml` 选择它。
 
@@ -57,7 +59,19 @@ cargo test --workspace
 cargo build --workspace --release
 ```
 
-结果记在 `docs/TEST_REPORT.md`。编译、打包、签名、沙箱读写，以及开发和签名两种窗口启动已经通过。组件像素、标题文字和浅色/深色颜色因为没有屏幕录制权限，仍是 `NOT TESTED`。本机没有 Developer ID，签名是 ad-hoc。
+结果记在 `docs/TEST_REPORT.md`。编译、打包、签名、沙箱读写，以及开发和签名两种窗口启动已经通过。导航、组件交互、中文输入法、主题颜色和窗口像素因为没有屏幕录制权限，仍是 `NOT TESTED`。本机没有 Developer ID，签名是 ad-hoc。
+
+启动开发窗口：
+
+```bash
+scripts/dev.sh
+```
+
+启动签名后的沙箱应用时，直接运行 bundle 里的可执行文件，这样能看到进程输出，entitlement 也会生效：
+
+```bash
+dist/OpenSoloStudio.app/Contents/MacOS/opensolo-studio
+```
 
 ## 文档
 

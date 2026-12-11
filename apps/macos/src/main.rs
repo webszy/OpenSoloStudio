@@ -1,23 +1,17 @@
 //! OpenSoloStudio macOS shell.
 //!
-//! This binary is the native host for Phase 00.1. It opens one system window,
-//! follows the system appearance, and can probe read/write inside the
+//! This binary opens one system window and can probe read/write inside the
 //! application home directory. Business features stay out of this stage.
+
+mod app;
+mod navigation;
+mod shell;
+mod theme;
+mod views;
 
 use std::path::{Path, PathBuf};
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::label::Label;
-use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode, v_flex};
-use gpui_kit::prelude::*;
-use gpui_kit::{
-    App, ClickEvent, QuitMode, SharedString, Subscription, TitlebarOptions, Window,
-    WindowAppearance, WindowBounds, WindowOptions, application, assets, init, open_window, px,
-    size,
-};
-
-const PRODUCT_NAME: &str = "OpenSoloStudio";
-const PHASE_LABEL: &str = "Phase 00.1: project initialization";
+pub const PRODUCT_NAME: &str = "OpenSoloStudio";
 const PROBE_ENV: &str = "OPENSOLOSTUDIO_SANDBOX_PROBE";
 const PROBE_TOKEN: &str = "opensolo-studio sandbox probe ok";
 
@@ -39,19 +33,7 @@ fn main() {
         }
     }
 
-    application()
-        .with_quit_mode(QuitMode::LastWindowClosed)
-        .with_assets(assets::Assets)
-        .run(|cx| {
-            init(cx);
-            let options = window_options(cx);
-            eprintln!("opensolo-studio: opening window");
-            open_window(options, cx, |window, cx| {
-                window.set_window_title(PRODUCT_NAME);
-                cx.new(|cx| FoundationView::new(window, cx))
-            })
-            .detach_and_log_err(cx);
-        });
+    app::run();
 }
 
 enum ProbeMode {
@@ -98,88 +80,6 @@ fn run_sandbox_probe() -> Result<(), String> {
     println!("sandbox-probe: home={}", home.display());
     println!("sandbox-probe: file={}", path.display());
     Ok(())
-}
-
-fn window_options(cx: &App) -> WindowOptions {
-    WindowOptions {
-        window_bounds: Some(WindowBounds::centered(None, size(px(720.), px(480.)), cx)),
-        titlebar: Some(TitlebarOptions {
-            title: Some(SharedString::from(PRODUCT_NAME)),
-            // Keep the system title bar. A transparent title bar would make
-            // the application draw and drag its own chrome.
-            appears_transparent: false,
-            traffic_light_position: None,
-        }),
-        is_resizable: true,
-        window_min_size: Some(size(px(480.), px(320.))),
-        ..Default::default()
-    }
-}
-
-struct FoundationView {
-    system_appearance: &'static str,
-    button_clicks: u32,
-    _system_appearance: Subscription,
-}
-
-impl FoundationView {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        apply_system_theme(window, cx);
-        let subscription = cx.observe_window_appearance(window, |this, window, cx| {
-            apply_system_theme(window, cx);
-            this.system_appearance = appearance_name(window.appearance());
-            cx.notify();
-        });
-        Self {
-            system_appearance: appearance_name(window.appearance()),
-            button_clicks: 0,
-            _system_appearance: subscription,
-        }
-    }
-}
-
-fn apply_system_theme(window: &mut Window, cx: &mut App) {
-    // Do not call `set_window_appearance`. An override stops native chrome
-    // from tracking the system. `sync_system_appearance` only updates Kit.
-    Theme::sync_system_appearance(Some(window), cx);
-}
-
-fn appearance_name(appearance: WindowAppearance) -> &'static str {
-    match ThemeMode::from(appearance) {
-        ThemeMode::Light => "Light",
-        ThemeMode::Dark => "Dark",
-    }
-}
-
-impl Render for FoundationView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme_mode = cx.theme().mode.name();
-        let clicks = self.button_clicks;
-        let system_appearance = self.system_appearance;
-        v_flex()
-            .size_full()
-            .items_center()
-            .justify_center()
-            .gap_2()
-            .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
-            .child(Label::new(PRODUCT_NAME))
-            .child(Label::new(PHASE_LABEL))
-            .child(Label::new(format!(
-                "System appearance: {system_appearance}"
-            )))
-            .child(Label::new(format!("GPUI Kit theme: {theme_mode}")))
-            .child(
-                Button::new("stack-check")
-                    .primary()
-                    .label("GPUI Kit button")
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.button_clicks = this.button_clicks.saturating_add(1);
-                        cx.notify();
-                    })),
-            )
-            .child(Label::new(format!("Button events: {clicks}")))
-    }
 }
 
 /// `NSHomeDirectory()` as an owned path.
@@ -261,28 +161,6 @@ fn application_home() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn phase_label_identifies_this_stage() {
-        assert_eq!(PRODUCT_NAME, "OpenSoloStudio");
-        assert!(PHASE_LABEL.contains("00.1"));
-    }
-
-    #[test]
-    fn system_appearance_maps_onto_kit_theme_mode() {
-        assert_eq!(ThemeMode::from(WindowAppearance::Light), ThemeMode::Light);
-        assert_eq!(
-            ThemeMode::from(WindowAppearance::VibrantLight),
-            ThemeMode::Light
-        );
-        assert_eq!(ThemeMode::from(WindowAppearance::Dark), ThemeMode::Dark);
-        assert_eq!(
-            ThemeMode::from(WindowAppearance::VibrantDark),
-            ThemeMode::Dark
-        );
-        assert_eq!(appearance_name(WindowAppearance::Light), "Light");
-        assert_eq!(appearance_name(WindowAppearance::Dark), "Dark");
-    }
 
     #[test]
     fn probe_file_stays_under_the_given_home() {

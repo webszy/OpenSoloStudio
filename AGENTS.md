@@ -48,9 +48,15 @@ OpenSoloStudio 是面向独立开发者和一人公司的个人开发管理工�
 
 ```text
 .
-├── apps/macos/          # 当前唯一的应用程序
+├── apps/macos/
 │   ├── resources/       # Info.plist 与 Entitlements.plist
-│   └── src/main.rs
+│   └── src/
+│       ├── main.rs      # 沙箱探针与进程入口
+│       ├── app.rs       # 开窗与应用生命周期
+│       ├── shell/       # Sidebar、Toolbar、内容区
+│       ├── navigation/  # 当前页面
+│       ├── theme/       # System / Light / Dark
+│       └── views/       # Native Demo、Web/Hybrid 占位、Settings
 ├── docs/
 ├── scripts/             # dev.sh、build.sh、bundle.sh、verify-sandbox.sh
 ├── Cargo.toml
@@ -61,18 +67,23 @@ OpenSoloStudio 是面向独立开发者和一人公司的个人开发管理工�
 
 仓库根目录就是工作区根目录。直接在此目录工作，避免再创建一层同名目录。
 
-没有提前创建 `crates/core` 或其他空 crate。平台无关的业务逻辑要等第一个真实业务模块出现，再放到 `apps/` 之外。在那之前，核心逻辑不能写进依赖 GPUI 类型的位置；现在的 `apps/macos` 只是原生壳。
+没有提前创建 `crates/core` 或其他空 crate。平台无关的业务逻辑要等第一个真实业务模块出现，再放到 `apps/` 之外。在那之前，核心逻辑不能写进依赖 GPUI 类型的位置。`apps/macos` 仍只是原生壳。
 
 ## 架构边界
 
-- `apps/macos` 负责窗口、系统外观、打包和沙箱。
+- `main` 负责沙箱探针和进程入口。`app` 负责开窗和退出。`shell` 负责 Sidebar、Toolbar 和内容区。`navigation` 只保存当前页面。`theme` 负责 System / Light / Dark。`views` 负责各页渲染。
+- 不把页面状态全部堆进 `main.rs`。也不要为了这些边界再拆 crate。
 - 业务规则以后放在不依赖 GPUI、AppKit 或 macOS 专属 API 的 crate 中。
-- 应用通过 `gpui_kit::*` 使用 GPUI。窗口入口是 `gpui_kit::application`、`gpui_kit::init` 和 `gpui_kit::open_window`。
+- 应用通过 `gpui_kit::*` 使用 GPUI。窗口入口是 `gpui_kit::application`、`gpui_kit::component::init` 和 `gpui_kit::open_window`。
 - `open_window` 返回 `Task`。必须 `.detach_and_log_err(cx)` 或 await。丢掉未完成的 task 会取消开窗。
 - 当前单窗口应用使用 `QuitMode::LastWindowClosed`，关掉最后一个窗口后退出进程。
-- 调用 `gpui_kit::init` 之前不要创建 GPUI Kit 组件。
+- 调用 `gpui_kit::component::init` 之前不要创建 GPUI Kit 组件。
 - 使用系统标题栏：`TitlebarOptions.appears_transparent = false`，`app_owns_titlebar_drag` 保持默认 `false`。
-- 主题跟随系统：调用 `Theme::sync_system_appearance`，并监听 `observe_window_appearance`。不要调用 `set_window_appearance`，那个 API 会覆盖系统外观并停止跟踪。
+- 默认主题是 System：调用 `Theme::sync_system_appearance`，并监听 `observe_window_appearance`。Light 和 Dark 只调用 `Theme::change`。不要调用 `set_window_appearance`，那个 API 会覆盖系统外观并停止跟踪。主题选择本阶段不持久化。
+- 颜色、间距和圆角从当前 Kit theme 的 semantic tokens 读取。页面里不要写死另一套颜色。
+- `gpui_kit::prelude` 不包含 `div`、`App` 或 `Window`。`div()` 在 crate 根上。`Checkbox`、`Switch`、`Separator` 在各自子模块，不在 `component` 根上。
+- GPUI Kit 0.13 的单行 `Input::tab_index` 会保存值，但渲染时没有用到它。需要指定 Tab 顺序时，改输入状态的 `FocusHandle`。`Input` 没有 `tab_stop` 方法。
+- `SidebarToggleButton` 不实现 `Sizable`，不能传给 `Toolbar::child`。放进工具栏时用 `Toolbar::content`。
 
 ## 编码规范
 
@@ -137,7 +148,9 @@ OPENSOLOSTUDIO_SANDBOX_PROBE=only <executable>
 
 ## 当前开发阶段
 
-阶段 00.1：项目初始化。目标是验证 Rust、GPUI、GPUI Kit、Cargo workspace 和 macOS App Sandbox 能在这台机器上编译、启动和签名。
+阶段 00.2：原生 App Shell。阶段 00.1 的工具链、沙箱和单窗口启动已经完成。本阶段在同一个窗口里放 Sidebar、Toolbar 和内容区，并提供 Native Demo、Web Demo、Hybrid Demo、Settings 四个验证页。
+
+Web Demo 和 Hybrid Demo 只是占位。不要在本阶段接入 WKWebView。
 
 ## 当前阶段的非目标
 
@@ -153,8 +166,10 @@ OPENSOLOSTUDIO_SANDBOX_PROBE=only <executable>
 - 用户登录或账号系统
 - 云服务与同步
 - Web、iOS、iPadOS 客户端
+- 主题持久化
+- 自定义 GPU 渲染后端
 
-不要更换 GPUI。不要为未来阶段创建空 crate、空模块或无调用方的抽象。
+不要更换 GPUI，也不要升级 `gpui-kit`。不要为未来阶段创建空 crate、空模块或无调用方的抽象。阶段 00.2 完成后停止，等待 Codex Review。不要自动进入 WebView。
 
 ## 完成任务后的交付规范
 
