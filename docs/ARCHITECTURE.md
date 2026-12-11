@@ -36,6 +36,7 @@ apps/macos (opensolo-studio)
 - 系统标题栏：`appears_transparent = false`，不接管标题栏拖拽
 - `is_resizable = true`，最小尺寸 480×320
 - 初始尺寸 720×480，用 `WindowBounds::centered` 放在主显示器
+- 关闭最后一个窗口时，`QuitMode::LastWindowClosed` 让进程退出。下次启动时由正常入口创建窗口。
 - `gpui_kit::open_window` 会包一层 Base `Root`。视图闭包返回内容视图，不再返回一个 `Root`
 - 界面使用 GPUI Kit 的 `Label`、`Button` 和 `v_flex`，颜色来自 `ActiveTheme`
 - 系统外观变化时调用 `Theme::sync_system_appearance`
@@ -51,7 +52,7 @@ apps/macos (opensolo-studio)
 <true/>
 ```
 
-`scripts/bundle.sh` 把 release 二进制放进 `dist/OpenSoloStudio.app`，再用这个 entitlement 做本地签名。没有开发者证书时使用 ad-hoc 签名。Hardened Runtime 未启用。
+`scripts/bundle.sh` 读取当前 Cargo 构建返回的 `opensolo-studio` 可执行文件路径，把它放进 `dist/OpenSoloStudio.app` 并签名。没有开发者证书时使用 ad-hoc 签名。`scripts/verify-sandbox.sh` 从签名提取 entitlement 字典，要求它与上述单键布尔字典完全相等，再执行容器探针。Hardened Runtime 未启用。
 
 进程需要自己的可写目录时调用 `NSHomeDirectory()`：
 

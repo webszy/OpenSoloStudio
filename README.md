@@ -9,7 +9,7 @@ OpenSoloStudio 是面向独立开发者和一人公司的个人开发管理工�
 已完成的范围：
 
 - Cargo workspace，仅包含 macOS 应用 `opensolo-studio`
-- GPUI 原生窗口，标题为 OpenSoloStudio，使用系统标题栏，可缩放
+- GPUI 原生窗口，标题为 OpenSoloStudio，使用系统标题栏，可缩放。关闭最后一个窗口会退出应用，再次启动会打开新窗口。
 - GPUI Kit 组件跟随系统浅色和深色外观
 - App Sandbox 的 `Info.plist`、`Entitlements.plist`，以及可重复执行的打包签名脚本
 
@@ -43,7 +43,7 @@ scripts/bundle.sh
 scripts/verify-sandbox.sh
 ```
 
-`scripts/dev.sh` 运行未加沙箱的开发二进制。`scripts/bundle.sh` 生成 `dist/OpenSoloStudio.app` 并用本地身份签名。当前环境没有 Developer ID 或 Apple Development 证书时，脚本使用 ad-hoc 签名（`codesign -s -`），同时写入 `com.apple.security.app-sandbox`。`scripts/verify-sandbox.sh` 在签名后的二进制上做沙箱读写，并要求路径落在该应用的容器内。
+`scripts/dev.sh` 运行未加沙箱的开发二进制。`scripts/bundle.sh` 使用 Cargo 本次构建报告的可执行文件生成 `dist/OpenSoloStudio.app`，支持自定义 target 目录。脚本优先使用本地 Developer ID 或 Apple Development 身份签名，找不到时使用 ad-hoc 签名。`scripts/verify-sandbox.sh` 要求签名中只有布尔值为 `true` 的 `com.apple.security.app-sandbox`，通过后才验证容器读写。两个脚本均使用 `jq`（当前 macOS 环境自带）。
 
 Release 配置显式使用 `strip = "none"`。Rust 1.100.1 的 minimal 工具链无法用 `rust-objcopy` 剥离调试信息，详见 `docs/ARCHITECTURE.md`。
 

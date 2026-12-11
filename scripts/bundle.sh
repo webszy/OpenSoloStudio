@@ -11,11 +11,19 @@ root="$(pwd)"
 app="${root}/dist/${app_name}.app"
 entitlements="${root}/apps/macos/resources/Entitlements.plist"
 
-cargo build --release -p "${bin_name}"
+executable="$(cargo build --release -p "${bin_name}" --bin "${bin_name}" \
+  --message-format=json-render-diagnostics |
+  jq -ner --arg bin "${bin_name}" 'last(inputs | select(
+    .reason == "compiler-artifact" and .target.kind == ["bin"] and .target.name == $bin
+  ) | .executable)')"
+if [[ ! -f "${executable}" || ! -x "${executable}" ]]; then
+  echo "Cargo did not produce an executable for ${bin_name}" >&2
+  exit 1
+fi
 
 rm -rf "${app}"
 mkdir -p "${app}/Contents/MacOS" "${app}/Contents/Resources"
-cp "${root}/target/release/${bin_name}" "${app}/Contents/MacOS/${bin_name}"
+cp "${executable}" "${app}/Contents/MacOS/${bin_name}"
 cp "${root}/apps/macos/resources/Info.plist" "${app}/Contents/Info.plist"
 cp "${entitlements}" "${app}/Contents/Resources/Entitlements.plist"
 chmod 755 "${app}/Contents/MacOS/${bin_name}"

@@ -174,3 +174,32 @@ screencapture -l 13722 -o /tmp/oss-signed-window.png
 - 系统深色外观下的组件颜色，以及浅色外观
 
 代码在开窗前调用 `gpui_kit::init`，视图使用 GPUI Kit 的 `Label`、`Button` 和 `v_flex`，并用 `Theme::sync_system_appearance` 跟随系统外观。进程没有 panic。这些事实不能代替像素确认。
+
+## Codex Review 复核（2026-12-11，提交 `44a40aa`）
+
+| 命令或检查 | 本次结果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | PASS |
+| `cargo check --workspace --locked --offline` | PASS |
+| `cargo clippy --workspace --all-targets --locked --offline -- -D warnings` | PASS |
+| `cargo test --workspace --locked --offline` | PASS，4 个测试 |
+| `cargo build --workspace --release --locked --offline` | PASS |
+| `plutil -lint apps/macos/resources/*.plist` | PASS，两个 plist 均有效 |
+| `codesign --verify --strict --verbose=2 dist/OpenSoloStudio.app` | PASS，检查已有 bundle |
+| `codesign -d --entitlements - dist/OpenSoloStudio.app` | PASS，已有签名仅含 `com.apple.security.app-sandbox = true` |
+| 重新打包、运行容器读写探针、开发版与签名版窗口交互、组件显示及外观切换 | NOT TESTED |
+
+## 三项审查修复回归（2026-12-11）
+
+| 命令或检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check`、`cargo check --workspace`、`cargo clippy --workspace --all-targets -- -D warnings` | PASS |
+| `cargo test --workspace` | PASS，4 个测试 |
+| `cargo build --workspace`、`scripts/build.sh`、`scripts/bundle.sh` | PASS，默认目录的 release 包通过 ad-hoc 签名验证 |
+| 自定义 `CARGO_TARGET_DIR` 运行 `scripts/bundle.sh`，用 `dwarfdump --uuid` 对比产物 | PASS。在临时工作区的默认 `target/release/opensolo-studio` 放置不同的 Mach-O，并将实际构建目录设为带空格的路径。签名包与 Cargo 产物的 UUID 相同，与默认目录中的文件不同。 |
+| `scripts/verify-sandbox.sh` | PASS。最终签名包仅有布尔值为真的沙箱权限，探针在系统分配的容器内写入并读回文件。 |
+| 在临时副本上用 `codesign --force --sign - --entitlements` 准备 5 种签名，再执行 `scripts/verify-sandbox.sh` | PASS。额外的值为假的权限键、沙箱值为假、整数 `1`、字符串 `"true"`、空字典均通过签名完整性检查，随后因权限字典不符退出 1，均在启动探针前结束。 |
+| 启动实际开发版与签名版，通过 `CGWindowListCopyWindowInfo` 按进程检查窗口 | PASS，两者均有 layer 0 窗口 |
+| 外部辅助功能驱动点击关闭按钮 | FAIL。`AX close unavailable, trusted=false`，驱动退出 1。 |
+| 临时测试副本通过 AppKit `performClose:` 关闭自身窗口 | PASS。开发版与 ad-hoc 签名版各启动两次，每次均观察到标题为 `OpenSoloStudio` 的可见窗口，执行关闭动作后进程均自行退出 0。首次驱动只查询 `keyWindow`，退出 2 并输出 `TEST no visible key window`；按窗口标题定位后完成上述四次检查。 |
+| 实际鼠标点击、Dock 点击重启及组件像素 | NOT TESTED |

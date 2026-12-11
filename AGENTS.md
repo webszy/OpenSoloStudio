@@ -69,6 +69,7 @@ OpenSoloStudio 是面向独立开发者和一人公司的个人开发管理工�
 - 业务规则以后放在不依赖 GPUI、AppKit 或 macOS 专属 API 的 crate 中。
 - 应用通过 `gpui_kit::*` 使用 GPUI。窗口入口是 `gpui_kit::application`、`gpui_kit::init` 和 `gpui_kit::open_window`。
 - `open_window` 返回 `Task`。必须 `.detach_and_log_err(cx)` 或 await。丢掉未完成的 task 会取消开窗。
+- 当前单窗口应用使用 `QuitMode::LastWindowClosed`，关掉最后一个窗口后退出进程。
 - 调用 `gpui_kit::init` 之前不要创建 GPUI Kit 组件。
 - 使用系统标题栏：`TitlebarOptions.appears_transparent = false`，`app_owns_titlebar_drag` 保持默认 `false`。
 - 主题跟随系统：调用 `Theme::sync_system_appearance`，并监听 `observe_window_appearance`。不要调用 `set_window_appearance`，那个 API 会覆盖系统外观并停止跟踪。
@@ -97,7 +98,7 @@ scripts/bundle.sh
 scripts/verify-sandbox.sh
 ```
 
-`scripts/dev.sh` 是未加沙箱的开发运行。`scripts/bundle.sh` 是 release `.app` 的打包和本地签名。`scripts/verify-sandbox.sh` 检查签名后的容器读写。开发和签名运行都要验证，不能用其中一个代替另一个。
+`scripts/dev.sh` 是未加沙箱的开发运行。`scripts/bundle.sh` 从 Cargo 的 `compiler-artifact.executable` 获取 release 二进制，再打包和本地签名。`scripts/verify-sandbox.sh` 核对签名中的完整 entitlement 字典后检查容器读写。开发和签名运行都要验证，不能用其中一个代替另一个。
 
 `[profile.release]` 固定为 `strip = "none"` 和 `split-debuginfo = "off"`。Rust 1.100.1 minimal 工具链的 `rust-objcopy` 缺少 `libLLVM.dylib`，Cargo 在 release 上隐式传入的 `-C strip=debuginfo` 会 SIGABRT。保留这两项，除非更换工具链后 release 构建不再发出该警告。
 

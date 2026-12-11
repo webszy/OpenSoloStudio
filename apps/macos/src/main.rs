@@ -11,8 +11,9 @@ use gpui_kit::component::label::Label;
 use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, ClickEvent, SharedString, Subscription, TitlebarOptions, Window, WindowAppearance,
-    WindowBounds, WindowOptions, application, assets, init, open_window, px, size,
+    App, ClickEvent, QuitMode, SharedString, Subscription, TitlebarOptions, Window,
+    WindowAppearance, WindowBounds, WindowOptions, application, assets, init, open_window, px,
+    size,
 };
 
 const PRODUCT_NAME: &str = "OpenSoloStudio";
@@ -38,16 +39,19 @@ fn main() {
         }
     }
 
-    application().with_assets(assets::Assets).run(|cx| {
-        init(cx);
-        let options = window_options(cx);
-        eprintln!("opensolo-studio: opening window");
-        open_window(options, cx, |window, cx| {
-            window.set_window_title(PRODUCT_NAME);
-            cx.new(|cx| FoundationView::new(window, cx))
-        })
-        .detach_and_log_err(cx);
-    });
+    application()
+        .with_quit_mode(QuitMode::LastWindowClosed)
+        .with_assets(assets::Assets)
+        .run(|cx| {
+            init(cx);
+            let options = window_options(cx);
+            eprintln!("opensolo-studio: opening window");
+            open_window(options, cx, |window, cx| {
+                window.set_window_title(PRODUCT_NAME);
+                cx.new(|cx| FoundationView::new(window, cx))
+            })
+            .detach_and_log_err(cx);
+        });
 }
 
 enum ProbeMode {
