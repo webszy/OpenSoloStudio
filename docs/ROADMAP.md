@@ -6,11 +6,17 @@
 
 原生窗口能启动，release `.app` 能打包签名，沙箱容器里的读写经过实际执行。组件像素当时没有截到。结果写在 `docs/TEST_REPORT.md`。
 
-## Phase 00.2 — 原生 App Shell（当前）
+## Phase 00.2 — 原生 App Shell（完成）
 
 在已有窗口上建立 Sidebar、Toolbar 和内容区。页面只有 Native Demo、Web Demo、Hybrid Demo 和 Settings。主题可以在 System、Light、Dark 之间切换，默认跟随系统，不写入磁盘。
 
-Web Demo 和 Hybrid Demo 只保留位置，不接入 WKWebView。本阶段结束后停止，等待 Codex Review。
+此阶段的 Web Demo 和 Hybrid Demo 均为占位页。
+
+## Phase 00.3 — 本地 WKWebView（待 Codex Review）
+
+Web Demo 将系统 WKWebView 嵌入原生窗口。签名包随附四项离线资源，原生壳管理布局、焦点、重载和释放。已验证沙箱运行、页面网络隔离、中文组字、连续切页与移动包启动。[阶段验收记录](TEST_REPORT.md#phase-003--wkwebview2026-12-12)
+
+Hybrid Demo 保留占位。待审阅事项包括网页辅助功能树、复杂 GPUI 浮层和长时间运行的内存表现。
 
 ## 明确不在本阶段
 
@@ -18,7 +24,7 @@ Web Demo 和 Hybrid Demo 只保留位置，不接入 WKWebView。本阶段结束
 
 - Projects 业务模块
 - SQLite 业务数据库和 `.db` 导入导出
-- WKWebView
+- 远程 Web 内容和用户 HTML 导入
 - Native / Web IPC
 - 插件注册和加载
 - OpenDesignPortal
@@ -32,4 +38,4 @@ Web Demo 和 Hybrid Demo 只保留位置，不接入 WKWebView。本阶段结束
 
 ## 之后
 
-下一阶段的范围由 Review 之后的新任务决定。不要把上面的清单自动当成 Phase 00.3，也不要自动开始 WebView。
+下一阶段的范围由 Codex Review 后的新任务决定。

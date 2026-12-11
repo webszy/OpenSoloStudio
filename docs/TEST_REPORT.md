@@ -324,3 +324,107 @@ GPUI Kit 0.13 的单行 `Input::tab_index` 只保存字段，渲染路径不读�
 - Web Demo 和 Hybrid Demo 没有 WebView，也没有 IPC。
 - 请求的窗口尺寸和 `CGWindowList` 观察到的 frame 不一致。像素未确认。
 - 辅助功能权限仍不可用。本阶段没有重做关闭按钮点击。阶段 00.1 里 `AX close` 的 FAIL 不能据此改判。
+
+## Phase 00.3 · WKWebView（2026-12-12）
+
+### 签名启动对照
+
+开发环境为 Apple Silicon、macOS 27.0.1 (26A434)、Rust 1.100.1，使用原有 gpui-pre / Metal 后端。
+
+| 命令或操作 | 结果 | 观测 |
+| --- | --- | --- |
+| `scripts/bundle.sh`、`scripts/verify-sandbox.sh`，仅 App Sandbox entitlement | PASS | 签名验证成功，探针在容器内写入并读取数据。 |
+| 同一签名包打开 Web Demo，再点 Reload | FAIL | 两次均显示 `Web content process exited`。05:42:25 的系统日志记录 `Application does not have permission to communicate with network resources` 和 `WebProcessProxy::processDidTerminateOrFailedToLaunch: reason=Crash`。WebContent 在加载本地页面前退出。 |
+| 同一发布二进制和资源，在临时副本上额外签入 `com.apple.security.network.client` 后用 `open -n -W` 启动 | PASS | WebContent 启动，本地 HTML、CSS、SVG 和 JS 均显示。点击 Add one 后计数从 0 变为 1。 |
+| 最终权限下执行 `scripts/verify-sandbox.sh` | PASS | `codesign --verify --strict` 通过，签名中两个值均为布尔真，探针在系统返回的容器 Data 内写入并回读成功。 |
+
+### 工程检查
+
+| 命令 | 结果 |
+| --- | --- |
+| `cargo fmt --all`、`cargo fmt --all -- --check` | PASS |
+| `cargo check --workspace` | PASS |
+| `cargo clippy --workspace --all-targets -- -D warnings` | PASS |
+| `cargo test --workspace` | PASS，8 项。新增用例覆盖开发与打包资源来源，以及资源缺失时的错误。 |
+| `cargo build --workspace --release`、`scripts/build.sh`、`scripts/bundle.sh` | PASS，实际生成并验证 ad-hoc 签名包。 |
+| `scripts/dev.sh` | PASS，WindowServer 记录开发进程的可见窗口为 1120 × 792 点。 |
+| 启用桌面辅助功能后打开原有 Native Demo | FAIL，debug 进程在 `gpui-pre` 的 `window/a11y.rs:416` 触发 `Duplicate a11y node id: #10950699568710443844`，回溯经过 Kit `Label`。 |
+| 为重复分组及滚动行分配稳定 ID 后复测 | PASS，debug 构建的辅助功能树可读取所有分组及 Scroll row 1 至 40，随后成功进入 Web Demo、点击计数、返回 Native Demo 并关闭。 |
+
+桌面工具直接绑定开发二进制时返回 `Invalid app`。交互复测使用无 Resources 目录的临时 `DevShell.app`，其可执行文件符号链接指向同一个 `target/debug/opensolo-studio`。该二进制没有沙箱 entitlement，解析后的可执行文件路径触发内嵌资源分支。签名包通过 LaunchServices 单独启动并操作。[开发版截图](screenshots/00.3-development.jpg)
+
+### W-01 至 W-15
+
+| ID | 结果 | 实测证据 |
+| --- | --- | --- |
+| W-01 同窗嵌入 | PASS | 在原生侧栏点击 Web Demo，同一窗口内出现网页。上方两个原生工具区与左侧导航均可点击。 |
+| W-02 本地 HTML | PASS | 开发版与沙箱发布版都显示页面标题 OpenSoloStudio Web Demo。 |
+| W-03 CSS 和图片 | PASS | 实际截图可见布局和窗口 SVG，主题改为 Light 后页面换色。策略测试页的正对照图片成功解码。 |
+| W-04 JavaScript | PASS | 首屏显示 JavaScript is running，鼠标点击 Add one 将 0 改为 1，Reload 后回到 0。 |
+| W-05 离线运行 | PASS（WebKit 会话级断网） | 独立签名验收包使用拒绝连接且禁止直连回退的代理，共用数据存储的 HTTPS 对照请求返回系统断网错误 `NSURLErrorDomain -1009`。Demo 冷启动、Reload、图片与计数器均正常。 |
+| W-06 鼠标和键盘 | PASS | 计数按钮、网页滚动和键盘输入生效；滚动可见最后一项 workspace.svg。 |
+| W-07 中文输入与焦点 | PASS | 在 Web 输入框逐键输入 `n i h a o`，可见带下划线的 `ni'hao`，按空格后显示“你好”。移动包内从 Web 输入切回原生字段，实际输入进入该字段。 |
+| W-08 窗口与侧栏 | PASS | 2× Retina 环境测得 60 次窗口尺寸更新均符合视图边界。侧栏收展后网页边缘跟随，系统缩放后截图从 2240 × 1584 变为 3840 × 2100。 |
+| W-09 切页与生命周期 | PASS | 25 次 Web → Native → Web 往返，逐次检查选中页和加载状态。计数 1 与“你好”保留。连续 Reload 5 次后状态已重置。最小化、恢复、关闭与重新启动均实际执行。 |
+| W-10 外部导航与远程请求 | PASS | 点击固定外部链接后留在原页面，原生委托输出 `webview: navigation denied`。另外，WebKit 触发 `img-src` 和 `connect-src` 策略事件，分别拒绝远程图片和 Fetch。 |
+| W-11 越界文件读取 | PASS | 与可见本地图片字节相同的 `outside.svg` 放在 `Resources` 下、Demo 目录之外。通过 `file:` 读取失败，未列入清单的 `opensolo://local/outside.svg` 也失败。 |
+| W-12 Release 打包 | PASS | bundle 中的 `Contents/Resources/web/demo` 含四项静态资源，签名验证通过。 |
+| W-13 签名沙箱运行 | PASS | 完整 entitlement 字典检查、容器读写及同一签名配置下的实际网页渲染、输入均通过。单项权限对照的失败保留在上表。 |
+| W-14 移动包 | PASS | `ditto` 将原签名包复制到仓库之外含空格的目录并改名为 `Studio Final.app`。`diff -rq` 无差异，`codesign --verify --strict` 成功。通过 LaunchServices 冷启动，HTML、CSS、JS、SVG 与输入均正常。 |
+| W-15 原生 UI | PASS | Native Demo 的 Primary 计数加一，Settings 的 Light 选中并改变主题，Hybrid 显示占位，侧栏可收展。Page info 对话框可见、可关闭，页面随后恢复。 |
+
+[签名包与中文上屏](screenshots/00.3-web-demo.jpg) · [拼音组字](screenshots/00.3-ime-composition.jpg) · [浅色主题](screenshots/00.3-light.jpg) · [侧栏收起](screenshots/00.3-sidebar-collapsed.jpg) · [原生对话框](screenshots/00.3-dialog.jpg) · [资源策略测试](screenshots/00.3-resource-policy.jpg) · [会话断网](screenshots/00.3-offline.jpg)
+
+### 负向测试与离线对照
+
+`scripts/prepare-web-policy-test.sh` 以发布包为模板生成临时副本，在里面换入固定 HTML 和 JS，然后使用正式权限重新签名。原生代码、响应头策略与四项 URL 清单相同。从项目根目录可执行：
+
+```bash
+scripts/bundle.sh
+fixture="$(scripts/prepare-web-policy-test.sh)"
+open -n -W --stderr "${fixture%/*}/policy.log" "$fixture"
+```
+
+进入 Web Demo，检查正对照图片的加载结果与三种图片失败结果，再点 Test external navigation。实际记录同时包含 `webview: created`、`webview: navigation denied` 和 `webview: released`。远程测试使用保留的 `.invalid` 域名，拒绝原因由 WebKit 策略事件确认。
+
+W-05 和连续缩放使用临时验收构建。在生产配置创建非持久 `WKWebsiteDataStore` 后，测试夹具通过公开的 `proxyConfigurations` 给该 store 设置本机拒绝服务的 SOCKSv5 端点，显式设 `nw_proxy_config_set_failover_allowed(false)`。独立对照 WKWebView 复用该 store，访问保留的文档地址。代理只关闭连接，未转发任何数据。对照窗口收到 `NSURLErrorDomain -1009`。应用自己的入口、资源、CSP 和导航委托照常执行。测试对象及代理配置只存在于临时验收程序中。
+
+```text
+offline-control: denied NSURLErrorDomain -1009
+layout-start: win 1120x760 child 232 0 888 679
+layout-end: measured=60 mismatches=0 backingScale=2.0
+```
+
+夹具在主线程每 90 ms 调整一次测试窗口内容尺寸，从 1120 × 760 点到 850 × 580 点再返回。每次采样检查左边距、底边、右边与上方原生工具区预留高度，容差 1 点。单独在正式包中尝试拖拽窗口边缘时，桌面工具没有产生可测的连续尺寸变化；正式包另经系统缩放按钮验证。
+
+### 生命周期观测
+
+WindowServer 报告主显示器 1920 × 1080 逻辑点，对应 3840 × 2160 像素。签名进程进入 Web Demo 前 RSS 为 108000 KiB。使用 RunningBoard 的客户端 PID 关联三个 WebKit 进程，再以 `ps -p <PID列表> -o pid=,pcpu=,rss=,time=` 约每 0.5 秒采样一次，覆盖 50 次切页。CPU 是 `ps` 报告的采样值。
+
+| 进程 | RSS 首次 / 峰值 / 末次（KiB） | CPU 采样峰值 |
+| --- | --- | --- |
+| OpenSoloStudio | 105200 / 113296 / 104736 | 13.0% |
+| WebContent | 26544 / 37456 / 35264 | 2.6% |
+| GPU | 14880 / 23840 / 19936 | 4.6% |
+| Networking | 3152 / 5104 / 4736 | 0.1% |
+
+该轮每个进程各有 120 个样本。宿主日志中创建和释放各一次。关闭最后窗口后，四个 PID 均已退出。最小化后 WindowServer 的 `onscreen` 由真变假，还原后恢复为真，再点 Reload 能重新加载。输入法操作期间出现 `error messaging the mach port for IMKCFRunLoopWakeUpReliable`，该次组字与上屏成功。早期失败的 WebKit 启动还记录过 AppKit 的负尺寸诊断，Host 随后改用已有父视图 bounds 作为初始 frame。
+
+### 验收边界
+
+- **NOT TESTED** 整台 Mac 物理断网。W-05 的故障注入只影响验收包的 WebKit 网络会话。整机复核可在已离线的 Mac 上启动签名包、进入 Web Demo、点 Add one、Reload 并输入文字。
+- **NOT TESTED** VoiceOver 对 Web 控件的实际朗读及从原生工具栏纯键盘跨入页面的完整顺序。当前辅助功能快照可读原生控件，未列出网页内部节点。可在开启 VoiceOver 后按 Tab、Shift-Tab 与 VoiceOver 导航键复核。
+- **NOT TESTED** 跨不同缩放比例显示器拖动、所有类型浮层的合成，以及长时间运行的内存回收。Page info 的隐藏与恢复方式只针对当前原生模态框。短时采样不足以判断长期泄漏或逐帧卡顿。
+
+### 独立构建与交付包复核
+
+从 Git 暂存区导出阶段 00.3 源码到临时目录，独立构建并签名。将签名包复制到含空格的 `Review copy/OpenSoloStudio.app`，从新位置冷启动。
+
+| 命令或操作 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check`、`cargo check --workspace`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`cargo build --workspace --release` | PASS，8 项单元测试通过。 |
+| `scripts/bundle.sh`、`scripts/verify-sandbox.sh` | PASS，独立构建和工作区最终打包均通过签名、权限字典和容器读写校验。 |
+| 移动包冷启动，点击 Add one，逐键输入拼音并上屏“你好”，连续切页 50 次 | PASS，返回 Web Demo 后计数仍为 1，输入内容保留。Reload 后计数归零，Page info 可正常打开和关闭。[签名包实测截图](screenshots/00.3-web-demo.jpg) |
+| 关闭最后一个窗口，检查启动会话和日志 | PASS，会话退出码为 0。`webview: created` 和 `webview: released` 各出现一次。该轮也出现了上文记录的输入法系统日志。 |
+
+用 `diff -rq` 比较工作区交付包与移动包，两个目录的文件内容一致。`shasum -a 256` 返回的签名可执行文件摘要均为 `1094b0dd6d556912a934808722a5ad275b7ae00d91845bc269d7c667a334398d`。

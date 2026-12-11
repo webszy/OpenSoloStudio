@@ -33,7 +33,7 @@ OpenSoloStudio 是面向独立开发者和一人公司的个人开发管理工�
 - Build：Cargo workspace，`resolver = "3"`
 - Version control：Git，提交 `Cargo.lock`
 - Security：macOS App Sandbox
-- 计划中的 WebView：WKWebView。本阶段不接入
+- WebView：macOS 系统 WKWebView，经 `objc2-web-kit` 0.3.2 接入
 - 计划中的数据库：SQLite / `rusqlite`。本阶段不接入
 
 `gpui-kit` 的默认 feature 是 `gpui-pre`、`component`、`assets`、`x11`、`web-threads`。保持默认。不要启用 `gpui-fast`，除非后续阶段明确改用 GPUI Fast。不要把 GPUI 换成别的 UI 框架。
@@ -49,14 +49,15 @@ OpenSoloStudio 是面向独立开发者和一人公司的个人开发管理工�
 ```text
 .
 ├── apps/macos/
-│   ├── resources/       # Info.plist 与 Entitlements.plist
+│   ├── resources/       # Info.plist、Entitlements.plist、web/demo 静态资源
 │   └── src/
 │       ├── main.rs      # 沙箱探针与进程入口
 │       ├── app.rs       # 开窗与应用生命周期
 │       ├── shell/       # Sidebar、Toolbar、内容区
 │       ├── navigation/  # 当前页面
 │       ├── theme/       # System / Light / Dark
-│       └── views/       # Native Demo、Web/Hybrid 占位、Settings
+│       ├── platform/    # WKWebView、资源和导航委托
+│       └── views/       # Native Demo、Web Demo、Hybrid 占位、Settings
 ├── docs/
 ├── scripts/             # dev.sh、build.sh、bundle.sh、verify-sandbox.sh
 ├── Cargo.toml
@@ -116,7 +117,7 @@ scripts/verify-sandbox.sh
 ## Sandbox 安全约束
 
 - Bundle ID：`app.opensolostudio.macos`
-- 只启用 `com.apple.security.app-sandbox`
+- 签名只启用 `com.apple.security.app-sandbox` 和 `com.apple.security.network.client`。后者用于 WebKit XPC 启动，实测失败与对照见 `docs/TEST_REPORT.md`。
 - 不关闭沙箱，不用 sudo，不为了让程序跑起来而扩大权限
 - 需要新 entitlement 时，先记录缺它时的真实失败，再添加最小的一项，并写明原因
 - 应用通过 `NSHomeDirectory()` 取得可写根目录。沙箱内这是容器的 Data 目录
@@ -148,9 +149,12 @@ OPENSOLOSTUDIO_SANDBOX_PROBE=only <executable>
 
 ## 当前开发阶段
 
-阶段 00.2：原生 App Shell。阶段 00.1 的工具链、沙箱和单窗口启动已经完成。本阶段在同一个窗口里放 Sidebar、Toolbar 和内容区，并提供 Native Demo、Web Demo、Hybrid Demo、Settings 四个验证页。
+阶段 00.3 在 Web Demo 内容区嵌入 WKWebView。Native Demo、Sidebar、Toolbar、导航和 Settings 使用 GPUI，Hybrid Demo 保留占位。
 
-Web Demo 和 Hybrid Demo 只是占位。不要在本阶段接入 WKWebView。
+- `platform/webview` 集中处理 AppKit 主线程、WebKit 导航、资源响应与释放。每个窗口首次进入 Web Demo 时创建一个实例，离页立即隐藏并交还焦点。GPUI canvas 的逻辑像素对应 AppKit 点。
+- 页面只从 `opensolo://local/` 的固定清单读取。开发可执行文件内嵌字节，签名包从 `Contents/Resources/web/demo` 只读加载。打包缺文件时应显示具体路径并允许重试。
+- 资源清单、只准入口 URL 的主框架导航策略、响应头 CSP 需同时保留。WebKit 使用非持久数据存储。加入新的资源类型时先验证正常资源和拒绝路径。
+- `Label::new` 默认使用调用位置生成 ID。从同一行创建多个标签时，应使用有稳定 ID 的父级或给各标签不同的 `.id()`，并在辅助功能启用的 debug 构建中检查。
 
 ## 当前阶段的非目标
 
@@ -158,7 +162,7 @@ Web Demo 和 Hybrid Demo 只是占位。不要在本阶段接入 WKWebView。
 
 - Projects 业务模块
 - SQLite 业务数据库
-- WebView 集成
+- 远程页面或用户 HTML 加载
 - Native / Web IPC
 - 插件注册和加载系统
 - OpenDesignPortal 集成
@@ -169,7 +173,7 @@ Web Demo 和 Hybrid Demo 只是占位。不要在本阶段接入 WKWebView。
 - 主题持久化
 - 自定义 GPU 渲染后端
 
-不要更换 GPUI，也不要升级 `gpui-kit`。不要为未来阶段创建空 crate、空模块或无调用方的抽象。阶段 00.2 完成后停止，等待 Codex Review。不要自动进入 WebView。
+不要更换 GPUI，也不要升级 `gpui-kit`。不要为未来阶段创建空 crate、空模块或无调用方的抽象。阶段 00.3 完成后停止，等待 Codex Review。
 
 ## 完成任务后的交付规范
 

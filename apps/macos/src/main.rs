@@ -5,6 +5,7 @@
 
 mod app;
 mod navigation;
+mod platform;
 mod shell;
 mod theme;
 mod views;

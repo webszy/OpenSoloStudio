@@ -1,0 +1,47 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f5f6f4;
+  --fg: #182c30;
+  --muted: #52686b;
+  --line: #ccd6d3;
+  --field: #ffffff;
+  --accent: #116454;
+  --on-accent: #ffffff;
+  font: 16px/1.5 "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #192425;
+    --fg: #edf4ef;
+    --muted: #afc3bd;
+    --line: #435754;
+    --field: #243231;
+    --accent: #98e3cd;
+    --on-accent: #102f29;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); }
+main { max-width: 60rem; margin: auto; padding: clamp(1.25rem, 5vw, 4rem); }
+header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-bottom: 2.5rem; }
+h1 { margin: 0; font-size: clamp(2rem, 5.5vw, 3.75rem); line-height: 1.02; letter-spacing: -.055em; }
+h2 { margin: 0 0 .6rem; font-size: 1.15rem; }
+p, dd { color: var(--muted); }
+#runtime { margin-bottom: 0; }
+section { border-top: 1px solid var(--line); padding: 1.7rem 0 2rem; }
+#count { display: block; font-size: 2.6rem; font-variant-numeric: tabular-nums; }
+.actions { display: flex; flex-wrap: wrap; gap: .55rem; margin-top: .65rem; }
+button, input { border: 1px solid var(--line); border-radius: .4rem; font: inherit; }
+button { cursor: pointer; padding: .4rem 1rem; color: var(--on-accent); background: var(--accent); border-color: var(--accent); }
+.secondary, input { color: var(--fg); background: var(--field); border-color: var(--line); }
+input { width: min(100%, 32rem); padding: .6rem .8rem; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+dl { margin: 0; }
+dl div { display: flex; justify-content: space-between; gap: 1rem; border-bottom: 1px solid var(--line); padding: .65rem 0; }
+dt { font-family: ui-monospace, monospace; }
+dd { margin: 0; text-align: end; }
+@media (max-width: 560px) {
+  header img { width: 5rem; height: auto; }
+  dl div { flex-direction: column; gap: .15rem; }
+  dd { text-align: start; }
+}

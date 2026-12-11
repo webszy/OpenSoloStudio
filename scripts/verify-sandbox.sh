@@ -17,7 +17,7 @@ fi
 echo "=== codesign ==="
 codesign --verify --strict --verbose=2 "${app}"
 signed_entitlements="$(codesign -d --entitlements - --xml "${app}" | plutil -convert json -o - -- -)"
-if ! jq -e '. == {"com.apple.security.app-sandbox": true}' <<<"${signed_entitlements}" >/dev/null; then
+if ! jq -e '. == {"com.apple.security.app-sandbox": true, "com.apple.security.network.client": true}' <<<"${signed_entitlements}" >/dev/null; then
   echo "unexpected signed entitlements: ${signed_entitlements}" >&2
   exit 1
 fi

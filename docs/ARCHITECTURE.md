@@ -1,6 +1,6 @@
 # Architecture
 
-阶段 00.2 在阶段 00.1 的原生壳上增加界面骨架。没有业务模块。
+阶段 00.3 在阶段 00.2 的原生壳内增设本地 Web Demo。
 
 ## 运行时
 
@@ -14,7 +14,7 @@ apps/macos (opensolo-studio)
         └── gpui-kit-assets 0.13.0
 ```
 
-应用的 `Cargo.toml` 只声明 `gpui-kit = "=0.13.0"`。Kit 再把 GPUI 固定到 `gpui-pre` 0.3.16。不要在应用里另加一个 GPUI 版本。
+原生 UI 入口使用 `gpui-kit = "=0.13.0"`。Kit 再把 GPUI 固定到 `gpui-pre` 0.3.16。不要在应用里另加一个 GPUI 版本。
 
 选择 0.13.0 是因为这是 2026-12-07 的当前 crates.io 发布，文档站点给出的入门依赖也是 `gpui-kit = "0.13.0"`。Rust 工具链使用 1.100.1，因为该发布要求 Rust 1.100 或更新版本。
 
@@ -53,11 +53,11 @@ apps/macos (opensolo-studio)
 
 `navigation::Page` 只有四项：Native Demo、Web Demo、Hybrid Demo、Settings。没有路由表，也没有插件加载。
 
-`NativeDemo` 在 `AppShell::new` 里创建一次，切页时保留同一个 entity，因此输入内容和选择不会因为离开页面而重建。页面上显示一个递增的 instance 编号，用来人工确认这一点。Web、Hybrid 和 Settings 是纯渲染函数。
+`NativeDemo` 在 `AppShell::new` 里创建一次，切页时保留同一个 entity，因此输入内容和选择不会因为离开页面而重建。页面上显示一个递增的 instance 编号，用来人工确认这一点。Web Demo 延迟创建独立 entity。Hybrid 和 Settings 是纯渲染函数。
 
 Native Demo 使用 GPUI Kit 0.13 里真实存在的组件：`Label`、`Button`、`Icon`、`Input`、`Checkbox`、`Switch`、`Select`、tooltip、`dropdown_menu`、`open_dialog`、`overflow_scrollbar`、`Separator`。不支持的能力直接不包装成假组件。单行 `Input::tab_index` 在这个版本里不会作用到渲染结果，Tab 顺序写在输入状态的 `FocusHandle` 上。`Input` 没有 `tab_stop`。
 
-Web Demo 和 Hybrid Demo 只显示说明文字。Settings 用三个按钮切换主题。
+Hybrid Demo 保留占位。Settings 用三个按钮切换主题。
 
 ## 主题
 
@@ -68,16 +68,30 @@ Web Demo 和 Hybrid Demo 只显示说明文字。Settings 用三个按钮切换�
 - 不调用 `set_window_appearance`。标题栏继续跟随系统，即使内容被强制成另一种主题
 - `ShellMetrics` 从当前 Kit theme 读取 `spacing.md`、`spacing.sm`、`radius.md`，以及 background、foreground、muted foreground、border。页面用这些值，不另建调色板
 
+## WebKit 集成
+
+GPUI Kit 0.13 的官方指南推荐实验包 `gpui-webview` 0.13.0。该包默认支持锁定的 `gpui-pre`，同时直接依赖 Wry 0.57.3。单用 Wry 仍需协调 GPUI 布局和焦点。本阶段只有 macOS，直接使用系统 WebKit，既能接收临时导航失败和内容进程终止回调，也能复用锁文件中的 AppKit 绑定。只实际编译和运行了所选路线。[Kit 指南](https://gpui-kit.com/docs/webview/) · [0.13.0 适配包清单](https://github.com/longbridge/gpui-kit/blob/v0.13.0/crates/webview/Cargo.toml) · [WKWebView](https://developer.apple.com/documentation/webkit/wkwebview)
+
+`Cargo.lock` 新增 `objc2-web-kit` 0.3.2。其余新声明的直接依赖均已有锁定版本，包括 `objc2` 0.6.5、`objc2-app-kit` 和 `objc2-foundation` 0.3.2、`block2` 0.6.2、`raw-window-handle` 0.6.2。
+
+### 布局与生命周期
+
+`AppShell` 首次进入 Web Demo 时创建 `WebDemo` entity。`WebViewHost` 在主线程借用 GPUI 的 AppKit 句柄，把 WKWebView 挂到同一窗口的 content view。canvas 提供最终布局矩形。Host 按 GPUI 视图的 `isFlipped` 转换纵坐标，再转换至 content view 坐标系。坐标单位是点，Retina 不需要乘 backing scale。WebView 的 `NSAppearance` 取自 Kit 的有效主题，页面通过 `prefers-color-scheme` 响应。
+
+离页立即隐藏并把 first responder 归还 GPUI。再次进入复用相同页面。原生 Page info 对话框打开时隐藏 WebView，关闭后恢复。Reload 重新请求固定入口。导航委托把加载、失败和 WebContent 退出事件投递到 GPUI 前台队列，只弱引用页面。关闭窗口时清除委托、停止加载、解除子视图关系并释放持有的对象。
+
+### 本地资源与访问控制
+
+- `views/web_demo.rs` 声明入口和四项资源。Cargo 单独运行时使用 `include_bytes!`，正式包从可执行文件相邻的 `Contents/Resources/web/demo` 读取同一套文件。缺失资源或意外符号链接会使创建失败，原生状态栏显示具体资源名，Reload 可重试。
+- `WKURLSchemeHandler` 精确匹配 `opensolo://local/` 下清单中的完整 GET URL，在主线程同步返回相应 MIME 和数据。URL 请求不能拼成文件系统路径。WebKit 不接收本地目录读取授权。
+- 导航委托只放行固定入口的主框架导航，拒绝其他地址、新窗口和下载动作。资源响应携带 CSP，以 `default-src 'none'` 为默认值，只对内部 scheme 放行脚本、样式和图片，禁止连接、子框架、表单提交与修改 base URI。资源策略直接来自原生响应头。
+- 使用非持久 WebKit 数据存储。此策略适用于应用自带页面。用户导入、IPC 和脚本桥接需要新的安全设计。
+
 ## 沙箱
 
-`apps/macos/resources/Entitlements.plist` 只有：
+`scripts/bundle.sh` 先复制二进制和 Web 资源，再签名整个 `.app`。`scripts/verify-sandbox.sh` 要求签名完整字典精确等于 `com.apple.security.app-sandbox = true` 和 `com.apple.security.network.client = true`，再验证容器读写。当前签名为 ad-hoc。
 
-```xml
-<key>com.apple.security.app-sandbox</key>
-<true/>
-```
-
-`scripts/bundle.sh` 读取当前 Cargo 构建返回的 `opensolo-studio` 可执行文件路径，把它放进 `dist/OpenSoloStudio.app` 并签名。没有开发者证书时使用 ad-hoc 签名。`scripts/verify-sandbox.sh` 从签名提取 entitlement 字典，要求它与上述单键布尔字典完全相等，再执行容器探针。Hardened Runtime 未启用。
+macOS 27.0.1 上，只带 App Sandbox 时 WebContent 在第一次本地导航前退出。增加客户端 entitlement 的对照包加载成功。此权限属于宿主进程，页面级限制另由原生导航委托、清单与 CSP 执行。WebKit 的 XPC 启动源码包含与实测日志相同的检查。[WebKit XPCServiceInitializerDelegate::checkEntitlements](https://github.com/WebKit/WebKit/blob/main/Source/WebKit/Shared/EntryPointUtilities/Cocoa/XPCService/XPCServiceEntryPoint.mm)
 
 进程需要自己的可写目录时调用 `NSHomeDirectory()`：
 
@@ -114,8 +128,9 @@ Rust 1.77 起，`debug = false` 时 Cargo 会隐式传入 `-C strip=debuginfo`�
 
 - 没有 Apple 签名身份。`scripts/bundle.sh` 使用 ad-hoc 签名（`flags=0x2(adhoc)`，`TeamIdentifier=not set`）。它足够在本机启用 App Sandbox，不能用于分发或公证。
 - 阶段 00.2 的签名启动仍只使用 `com.apple.security.app-sandbox`，窗口已经创建。GPUI 仍使用 Metal。以后如果沙箱拒绝着色器编译或 JIT，先记录拒绝内容，再加那一条最小 entitlement。
-- 当前环境不能截取窗口像素。Sidebar、组件状态、中文输入法、焦点和主题颜色还没有视觉确认。详见 `docs/TEST_REPORT.md`。
-- 代码请求的内容尺寸是 1120×760。`CGWindowListCopyWindowInfo` 两次都返回 1008×714。在能看到窗口之前，不要把这个差值当成已经定位的布局缺陷，也不要靠改请求尺寸去“补”它。
+- Web Demo 已验证鼠标、键盘、中文组字和切页焦点。桌面辅助功能快照可见原生控件，未列出 Web 文档的全部节点。VoiceOver 对 Web 控件的朗读尚待验证。
+- `gpui-pre` 中 WKWebView 位于 GPUI 绘制面上方。Page info 通过暂时隐藏网页处理；跨越内容区的任意菜单、tooltip 与半透明遮罩仍需单独验证。
+- 性能数据只覆盖本机短时间的 50 次切页。长时间驻留、多个显示器间的动态缩放和其他 macOS 版本仍待验证。
 - 主题不持久化。重启后回到 System。
 - `gpui-kit` 0.13 的 `open_window` 是异步的。以后的调用必须保留这个 task。
 - 默认 feature 仍会解析 Linux/Web 相关依赖。这是 Kit 的发布方式，不是本应用要使用的平台。

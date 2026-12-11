@@ -26,6 +26,7 @@ mkdir -p "${app}/Contents/MacOS" "${app}/Contents/Resources"
 cp "${executable}" "${app}/Contents/MacOS/${bin_name}"
 cp "${root}/apps/macos/resources/Info.plist" "${app}/Contents/Info.plist"
 cp "${entitlements}" "${app}/Contents/Resources/Entitlements.plist"
+cp -R "${root}/apps/macos/resources/web" "${app}/Contents/Resources/"
 chmod 755 "${app}/Contents/MacOS/${bin_name}"
 
 identity="$(security find-identity -p codesigning -v \

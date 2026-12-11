@@ -9,7 +9,7 @@ use gpui_kit::{AnyElement, App, ClickEvent, Entity, FocusHandle, Subscription, W
 
 use crate::navigation::Page;
 use crate::theme::{self, ShellMetrics, ThemeChoice, ThemePreference};
-use crate::views::{self, NativeDemo};
+use crate::views::{self, NativeDemo, WebDemo};
 
 pub(crate) const SIDEBAR_WIDTH: f32 = sidebar::WIDTH;
 
@@ -22,6 +22,7 @@ pub struct AppShell {
     system_appearance: &'static str,
     content_focus: FocusHandle,
     native_demo: Entity<NativeDemo>,
+    web_demo: Option<Entity<WebDemo>>,
     _system_appearance: Subscription,
 }
 
@@ -44,6 +45,7 @@ impl AppShell {
             system_appearance,
             content_focus: cx.focus_handle(),
             native_demo,
+            web_demo: None,
             _system_appearance: subscription,
         }
     }
@@ -51,6 +53,15 @@ impl AppShell {
     fn select_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         if self.page == page {
             return;
+        }
+        if self.page == Page::WebDemo
+            && let Some(web) = &self.web_demo
+        {
+            web.read(cx).hide();
+        }
+        if page == Page::WebDemo {
+            self.web_demo
+                .get_or_insert_with(|| cx.new(|cx| WebDemo::new(window, cx)));
         }
         self.page = page;
         // Move focus off the page that is about to unmount.
@@ -77,7 +88,12 @@ impl AppShell {
     fn content(&self, metrics: ShellMetrics, on_theme: ThemeChoice, cx: &App) -> AnyElement {
         match self.page {
             Page::NativeDemo => self.native_demo.clone().into_any_element(),
-            Page::WebDemo => views::web_demo(metrics).into_any_element(),
+            Page::WebDemo => self
+                .web_demo
+                .as_ref()
+                .expect("Web Demo mounted")
+                .clone()
+                .into_any_element(),
             Page::HybridDemo => views::hybrid_demo(metrics).into_any_element(),
             Page::Settings => views::settings(
                 self.theme,

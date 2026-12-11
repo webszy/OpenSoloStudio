@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>OpenSoloStudio Web Demo</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="main.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <h1>OpenSoloStudio<br>Web Demo</h1>
+        <p id="runtime" role="status">Waiting for JavaScript…</p>
+      </div>
+      <img src="assets/workspace.svg" width="144" height="112" alt="Diagram of the sidebar and web content in one window">
+    </header>
+    <section aria-labelledby="counter-title">
+      <h2 id="counter-title">Counter</h2>
+      <output id="count" aria-live="polite">0</output>
+      <div class="actions">
+        <button id="increment" type="button">Add one</button>
+        <button id="reset" class="secondary" type="button">Reset</button>
+      </div>
+    </section>
+    <section aria-labelledby="input-title">
+      <h2 id="input-title"><label for="note">Text input</label></h2>
+      <p>Try your keyboard or input method here.</p>
+      <input id="note" type="text" placeholder="输入文字" autocomplete="off" spellcheck="false">
+    </section>
+    <section aria-labelledby="files-title">
+      <h2 id="files-title">Local resources</h2>
+      <dl>
+        <div><dt>index.html</dt><dd>Page structure</dd></div>
+        <div><dt>styles.css</dt><dd>Layout and appearance</dd></div>
+        <div><dt>main.js</dt><dd>Counter and controls</dd></div>
+        <div><dt>workspace.svg</dt><dd>Window illustration</dd></div>
+      </dl>
+    </section>
+  </main>
+</body>
+</html>

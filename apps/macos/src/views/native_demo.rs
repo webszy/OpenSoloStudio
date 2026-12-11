@@ -271,7 +271,9 @@ impl Render for NativeDemo {
                     .overflow_scrollbar()
                     .p(metrics.gap)
                     .gap(metrics.gap)
-                    .children((1..=40).map(|row| Label::new(format!("Scroll row {row}")))),
+                    .children((1usize..=40).map(|row| {
+                        Label::new(format!("Scroll row {row}")).id(("native-scroll-row", row))
+                    })),
             ))
     }
 }
@@ -291,6 +293,7 @@ fn typography(metrics: ShellMetrics) -> impl IntoElement {
 
 fn group(metrics: ShellMetrics, title: &'static str, body: impl IntoElement) -> impl IntoElement {
     v_flex()
+        .id(title)
         .w_full()
         .gap(metrics.gap)
         .p(metrics.padding)
