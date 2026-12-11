@@ -1,0 +1,19 @@
+[workspace]
+resolver = "3"
+members = ["apps/macos"]
+
+[workspace.package]
+edition = "2024"
+publish = false
+version = "0.1.0"
+rust-version = "1.100.1"
+
+[profile.release]
+# Since Rust 1.77, a profile with debug = false implicitly passes
+# `-C strip=debuginfo`. On macOS rustc implements that with rust-objcopy.
+# The 1.100.1 minimal toolchain ships rust-objcopy without libLLVM.dylib,
+# so the strip aborts (the link still succeeds and the binary still runs).
+# Opt out. split-debuginfo stays off so Cargo does not unpack debug info
+# with the same tool.
+strip = "none"
+split-debuginfo = "off"

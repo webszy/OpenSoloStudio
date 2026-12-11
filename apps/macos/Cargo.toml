@@ -1,0 +1,16 @@
+[package]
+name = "opensolo-studio"
+description = "OpenSoloStudio macOS application"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "opensolo-studio"
+path = "src/main.rs"
+
+[dependencies]
+# Exact Kit release. It pins gpui-pre 0.3.16 and re-exports GPUI.
+# Do not add a direct gpui / gpui-pre dependency.
+gpui-kit = "=0.13.0"

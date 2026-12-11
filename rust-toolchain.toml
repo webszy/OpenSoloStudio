@@ -1,0 +1,6 @@
+[toolchain]
+# gpui-kit 0.13 / gpui-pre-macros call `str::trim_prefix`, stable since Rust 1.100.
+# The machine default before this file was 1.98.0, which cannot compile that crate.
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"
