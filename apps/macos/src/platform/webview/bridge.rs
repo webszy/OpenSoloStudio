@@ -7,18 +7,18 @@ use std::time::Instant;
 use block2::{DynBlock, RcBlock};
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::AnyObject;
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_foundation::{
     NSArray, NSDictionary, NSError, NSObject, NSObjectProtocol, NSString, NSURL,
     NSUTF8StringEncoding, NSUUID, ns_string,
 };
 use objc2_web_kit::{
-    WKContentWorld, WKNavigation, WKScriptMessage, WKScriptMessageHandlerWithReply,
-    WKUserContentController, WKWebView,
+    WKContentWorld, WKScriptMessage, WKScriptMessageHandlerWithReply, WKUserContentController,
+    WKWebView,
 };
 
 use super::LoadState;
-use crate::ipc::{Code, DiagnosticLog, Event, MAX_BYTES, MAX_PENDING, Outcome, Request, Response};
+use crate::ipc::{Code, Event, MAX_BYTES, MAX_PENDING, Outcome, Request, Response};
 
 pub(crate) const HYBRID_ENTRY: &str = "web/hybrid-demo/index.html";
 type ReplyBlock = dyn Fn(*mut AnyObject, *mut NSString);
@@ -46,7 +46,7 @@ impl Session {
 
 pub(crate) struct HybridChannel {
     pub request: Box<dyn Fn(Pending)>,
-    pub log: DiagnosticLog,
+    pub rejected: Box<dyn Fn(String)>,
 }
 
 pub(crate) struct Pending {
@@ -90,7 +90,6 @@ fn reply(block: &DynBlock<ReplyBlock>, response: &Response) {
 pub(super) struct Binding {
     view: OnceCell<Weak<WKWebView>>,
     entry: Retained<NSURL>,
-    navigation: RefCell<Option<Retained<WKNavigation>>>,
     session: RefCell<Option<Rc<Session>>>,
     channel: HybridChannel,
     on_load: Rc<dyn Fn(LoadState)>,
@@ -115,7 +114,7 @@ define_class!(
             let received = Instant::now();
             if let Err(error) = self.accept(message, block, received) {
                 if let Outcome::Failure { error: fault } = &error.outcome {
-                    self.ivars().channel.log.record(format!(
+                    (self.ivars().channel.rejected)(format!(
                         "Web → Rust → Web · admission · {} · {} · {} µs",
                         error.id.as_deref().unwrap_or("—"),
                         fault.code.as_str(),
@@ -138,7 +137,6 @@ impl Bridge {
         let this = Self::alloc(mtm).set_ivars(Binding {
             view: OnceCell::new(),
             entry,
-            navigation: RefCell::new(None),
             session: RefCell::new(None),
             channel,
             on_load,
@@ -153,36 +151,26 @@ impl Bridge {
             .expect("one view per bridge");
     }
 
-    pub fn revoke(&self) {
+    pub fn revoke(&self, surviving_view: Option<&WKWebView>) {
         if let Some(session) = self.ivars().session.take() {
             session.active.set(false);
+            session.ready.set(false);
             session.pending.borrow_mut().clear();
+            // A failed provisional load can leave this JS document alive
+            // without a pagehide. The adapter matches the token on delivery.
+            if let Some(view) = surviving_view {
+                self.call(
+                    view,
+                    ns_string!("window.studioTransport?.disconnect(session)"),
+                    &session.token,
+                    "",
+                    None,
+                );
+            }
         }
-        self.ivars().navigation.take();
     }
 
-    pub fn started(&self, navigation: Option<&WKNavigation>) {
-        self.revoke();
-        self.ivars()
-            .navigation
-            .replace(navigation.map(Message::retain));
-    }
-
-    pub fn is_current(&self, navigation: Option<&WKNavigation>) -> bool {
-        self.ivars()
-            .navigation
-            .borrow()
-            .as_deref()
-            .zip(navigation)
-            .is_some_and(|(a, b)| ptr::eq(a, b))
-    }
-
-    pub fn finished(&self, view: &WKWebView, navigation: Option<&WKNavigation>) {
-        if !self.is_current(navigation)
-            || unsafe { view.URL() }.as_deref() != Some(&*self.ivars().entry)
-        {
-            return;
-        }
+    pub fn connect(&self, view: &WKWebView) {
         let session = Rc::new(Session {
             token: NSUUID::UUID().UUIDString(),
             active: Cell::new(true),
@@ -191,17 +179,20 @@ impl Bridge {
         });
         self.ivars().session.replace(Some(session.clone()));
         let document = Rc::downgrade(&session);
-        let notify = self.ivars().on_load.clone();
+        let bridge = Weak::new(self);
         let completed = RcBlock::new(move |_: *mut AnyObject, error: *mut NSError| {
-            if !error.is_null()
-                && let Some(document) = document.upgrade()
-                && document.active.replace(false)
-            {
-                document.ready.set(false);
-                notify(LoadState::Failed(
-                    "IPC handshake failed. Reload the WebView to retry.".into(),
-                ));
-            }
+            let Some(document) = document.upgrade().filter(|s| s.active.get()) else {
+                return;
+            };
+            let Some(bridge) = bridge.load() else { return };
+            let state = if error.is_null() && document.ready.get() {
+                LoadState::Connected
+            } else {
+                let view = bridge.ivars().view.get().and_then(Weak::load);
+                bridge.revoke(view.as_deref());
+                LoadState::Failed("IPC handshake failed. Reload the WebView to retry.".into())
+            };
+            (bridge.ivars().on_load)(state);
         });
         self.call(
             view,
@@ -270,9 +261,7 @@ impl Bridge {
             .filter(|s| s.length() <= MAX_BYTES)
             .ok_or_else(invalid)?;
         if text == ns_string!("ready") {
-            if !session.ready.replace(true) {
-                (self.ivars().on_load)(LoadState::Connected);
-            }
+            session.ready.set(true);
             block.call((ptr::null_mut(), ptr::null_mut()));
             return Ok(());
         }

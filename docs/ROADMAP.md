@@ -18,9 +18,11 @@ Web Demo 将系统 WKWebView 嵌入原生窗口。签名包随附四项离线资
 
 Hybrid Demo 保留占位。待审阅事项包括网页辅助功能树、复杂 GPUI 浮层和长时间运行的内存表现。
 
-## Phase 00.4 — Hybrid UI 与 IPC（待 Codex Review）
+## Phase 00.4 — Hybrid UI 与 IPC（已完成本轮 Codex Review）
 
 单窗口内原生控件与可信网页共用 Rust 状态。协议、静态方法、事件、会话校验、SDK 和验收记录已落地。[协议](IPC_PROTOCOL.md) · [实测报告](TEST_REPORT.md)
+
+本轮复测覆盖共享 Cargo 目录下的构建归属、导航取消与重连、协议错误和原生日志刷新。实际 WebKit 与 SDK 替代通道的结果见[审查回归记录](TEST_REPORT.md#phase-004-代码审查回归)。
 
 ## Phase 00.5 — GPU Backend Evaluation 待评估场景
 

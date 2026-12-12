@@ -34,10 +34,12 @@ pub fn settings(
         .child(h_flex().gap(metrics.gap).children(ThemePreference::ALL.map(
             |choice| {
                 let on_select = on_select.clone();
+                let selected = choice == preference;
                 Button::new(format!("theme-{}", choice.label()))
                     .label(choice.label())
-                    .selected(choice == preference)
-                    .when(choice == preference, |this| this.primary())
+                    .selected(selected)
+                    .toggled(selected)
+                    .when(selected, |this| this.primary())
                     .on_click(move |_, window, cx| on_select(choice, window, cx))
             },
         )))

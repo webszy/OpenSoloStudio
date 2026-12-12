@@ -84,7 +84,8 @@ OpenSoloStudio 是面向独立开发者和一人公司的个人开发管理工�
 - 默认主题是 System：调用 `Theme::sync_system_appearance`，并监听 `observe_window_appearance`。Light 和 Dark 只调用 `Theme::change`。不要调用 `set_window_appearance`，那个 API 会覆盖系统外观并停止跟踪。主题选择本阶段不持久化。
 - 颜色、间距和圆角从当前 Kit theme 的 semantic tokens 读取。页面里不要写死另一套颜色。
 - `gpui_kit::prelude` 不包含 `div`、`App` 或 `Window`。`div()` 在 crate 根上。`Checkbox`、`Switch`、`Separator` 在各自子模块，不在 `component` 根上。
-- GPUI Kit 0.13 的单行 `Input::tab_index` 会保存值，但渲染时没有用到它。需要指定 Tab 顺序时，改输入状态的 `FocusHandle`。`Input` 没有 `tab_stop` 方法。
+- Native Demo 的可用控件使用默认 Tab 顺序，按渲染顺序遍历。GPUI Kit 0.13 的单行 `Input::tab_index` 只保存索引，`Input` 也没有 `tab_stop` 方法。需要单独调整输入框的 Tab 行为时使用输入状态的 `FocusHandle`，例如对禁用输入调用 `tab_stop(false)`。
+- Settings 的主题按钮用同一个布尔值设置 `Button::selected` 和 `Button::toggled`，让视觉状态和辅助功能状态都反映当前偏好。
 - `SidebarToggleButton` 不实现 `Sizable`，不能传给 `Toolbar::child`。放进工具栏时用 `Toolbar::content`。
 
 ## 编码规范
@@ -105,6 +106,7 @@ cargo check --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 node --test scripts/tests/studio-sdk.test.cjs
+bash scripts/tests/bundle-workspace.sh
 cargo build --workspace --release
 scripts/dev.sh
 scripts/build.sh
@@ -112,7 +114,7 @@ scripts/bundle.sh
 scripts/verify-sandbox.sh
 ```
 
-`scripts/dev.sh` 是未加沙箱的开发运行。`scripts/bundle.sh` 从 Cargo 的 `compiler-artifact.executable` 获取 release 二进制，再打包和本地签名。`scripts/verify-sandbox.sh` 核对签名中的完整 entitlement 字典后检查容器读写。开发和签名运行都要验证，不能用其中一个代替另一个。
+`dev.sh`、`build.sh` 和 `bundle.sh` 通过 `scripts/cargo-dirs.sh` 按工作区物理路径隔离 Cargo 中间产物。`scripts/dev.sh` 是未加沙箱的开发运行。`scripts/build.sh` 保留 Cargo 的 release 输出位置。`scripts/bundle.sh` 从工作区专属的 `compiler-artifact.executable` 取二进制，候选包签名和校验成功后才替换交付包。`scripts/verify-sandbox.sh` 核对签名中的完整 entitlement 字典后检查容器读写。开发和签名运行都要验证。
 
 `[profile.release]` 固定为 `strip = "none"` 和 `split-debuginfo = "off"`。Rust 1.100.1 minimal 工具链的 `rust-objcopy` 缺少 `libLLVM.dylib`，Cargo 在 release 上隐式传入的 `-C strip=debuginfo` 会 SIGABRT。保留这两项，除非更换工具链后 release 构建不再发出该警告。
 
@@ -155,6 +157,7 @@ OPENSOLOSTUDIO_SANDBOX_PROBE=only <executable>
 
 - 只有内置 Hybrid 入口注册 `WKScriptMessageHandlerWithReply`。从 WebKit 获取实例、主 frame、来源、内容世界和文档 URL，核对当前会话后再分发。Web Demo 的配置继续独立。
 - Hybrid 离页或原生 Reload 时撤销会话并释放 WebView。Shell 保留 Rust Demo 状态。网页内的主文档重新导航也要重新握手。只用固定 JavaScript 入口配合 WebKit 参数传递事件。
+- 两个 WebView 共用导航委托，按 `WKNavigation` 对象身份接收终态回调。临时导航取消后，旧网页可能仍在运行。撤销 IPC 时按会话令牌通知该页断开，当前导航取消后保留原生 Reload 入口。
 - 五个静态方法的请求限制为 16 KiB，每个会话最多 16 个待处理请求。SDK 默认 4 秒超时。调用和事件约定以 `docs/IPC_PROTOCOL.md` 为准。
 
 - `platform/webview` 集中处理 AppKit 主线程、WebKit 导航、资源响应与释放。每个窗口首次进入 Web Demo 时创建一个实例，离页立即隐藏并交还焦点。GPUI canvas 的逻辑像素对应 AppKit 点。

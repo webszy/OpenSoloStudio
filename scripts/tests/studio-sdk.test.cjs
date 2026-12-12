@@ -29,7 +29,7 @@ function documentFixture() {
     item.resolve(JSON.stringify({ version: 1, id: item.body.id, result }));
   }
   return { window, sdk: window.studio, adapter: window.studioTransport, requests, timers, answer,
-    unload() { for (const fn of lifecycle.get('pagehide')) fn(); } };
+    unload(persisted = false) { for (const fn of lifecycle.get('pagehide')) fn({ persisted }); } };
 }
 
 const code = expected => e => e.code === expected;
@@ -88,4 +88,84 @@ test('events, unsubscribe, unload, reconnect and stale session isolation', async
   sdk.on('demo.counter.changed',listener); adapter.receive('old',packet); adapter.receive('new',packet);
   const fresh = sdk.invoke('demo.getState'); answer(0,'obsolete'); answer(1,'fresh');
   assert.equal(await fresh,'fresh'); assert.deepEqual(events,[3,3]);
+});
+
+test('only a well-formed admission error may omit a trusted request ID', async () => {
+  const { sdk, adapter, requests } = documentFixture();
+  await adapter.connect('one');
+  for (const [fields, expected] of [
+    [{ error: { code: 'INVALID_REQUEST', message: 'Invalid IPC request' } }, 'INVALID_REQUEST'],
+    [{ error: { code: 'PERMISSION_DENIED', message: 'IPC permission denied' } }, 'PERMISSION_DENIED'],
+    [{ error: { code: 'PERMISSION_DENIED' } }, 'INVALID_RESPONSE'],
+    [{ error: { code: 'INTERNAL_ERROR', message: 'Unexpected' } }, 'INVALID_RESPONSE'],
+    [{ result: 1 }, 'INVALID_RESPONSE'],
+    [{ result: 1, error: { code: 'INVALID_REQUEST', message: 'Unexpected' } }, 'INVALID_RESPONSE'],
+  ]) {
+    const call = sdk.invoke('demo.getState');
+    requests.at(-1).resolve(JSON.stringify({ version: 1, id: null, ...fields }));
+    await assert.rejects(call, code(expected));
+  }
+});
+
+test('a cached document keeps its subscriptions and resumes with a fresh session', async () => {
+  const { sdk, adapter, unload, answer } = documentFixture();
+  const changes = [], counters = [];
+  sdk.on('studio.connection', ({ connected }) => changes.push(connected));
+  sdk.on('demo.counter.changed', ({ value }) => counters.push(value));
+  await adapter.connect('before');
+  const old = sdk.invoke('demo.getState');
+  unload(true);
+  await assert.rejects(old, code('DISCONNECTED'));
+  await adapter.connect('after');
+  const fresh = sdk.invoke('demo.getState');
+  const event = JSON.stringify({ version: 1, event: 'demo.counter.changed', payload: { value: 2 } });
+  adapter.receive('before', event);
+  adapter.receive('after', event);
+  answer(0, 'stale'); answer(1, 'current');
+  assert.equal(await fresh, 'current');
+  assert.deepEqual(changes, [true, false, true]);
+  assert.deepEqual(counters, [2]);
+});
+
+test('revocation disconnects a live document and late revocation spares the new session', async () => {
+  const { sdk, adapter, timers, answer } = documentFixture();
+  await adapter.connect('first');
+  const old = sdk.invoke('demo.getState');
+  adapter.disconnect('first');
+  await assert.rejects(old, code('DISCONNECTED'));
+  assert.equal(timers.size, 0);
+  await adapter.connect('next');
+  const fresh = sdk.invoke('demo.getState');
+  adapter.disconnect('first');
+  answer(0, 'old'); answer(1, 'new');
+  assert.equal(await fresh, 'new');
+  assert.equal(sdk.connected, true);
+});
+
+test('leaving during the handshake releases the timer and ignores a late acknowledgement', async () => {
+  const { window, sdk, adapter, timers, unload } = documentFixture();
+  const channel = window.webkit.messageHandlers.studio;
+  const original = channel.postMessage;
+  let acknowledge;
+  channel.postMessage = () => new Promise(resolve => { acknowledge = resolve; });
+  const cancelled = assert.rejects(adapter.connect('leaving'));
+  unload(true);
+  channel.postMessage = original;
+  await adapter.connect('restored');
+  assert.equal(timers.size, 0);
+  acknowledge();
+  await cancelled;
+  assert.equal(sdk.connected, true);
+});
+
+test('a closed WebKit channel disconnects the SDK and releases all pending calls', async () => {
+  const { sdk, adapter, requests, timers } = documentFixture();
+  await adapter.connect('active');
+  const first = assert.rejects(sdk.invoke('demo.getState'), code('DISCONNECTED'));
+  const second = assert.rejects(sdk.invoke('app.getTheme'), code('DISCONNECTED'));
+  requests[0].reject(new Error('channel closed'));
+  await first;
+  assert.equal(sdk.connected, false);
+  await second;
+  assert.equal(timers.size, 0);
 });

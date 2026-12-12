@@ -36,13 +36,10 @@
     if (!pending.has(id)) return;
     try {
       const msg = JSON.parse(raw);
-      // WebKit still correlates this refusal to the submitting promise when the
-      // host cannot trust the request ID in the denied envelope.
-      if (msg?.version === 1 && msg.id === null && msg.error?.code === "PERMISSION_DENIED" && !("result" in msg)) {
-        finish(id, fault("PERMISSION_DENIED", "IPC permission denied"));
-        return;
-      }
-      if (msg?.version !== 1 || msg.id !== id || ("result" in msg) === ("error" in msg)) {
+      // The per-call WebKit reply still identifies an admission failure when
+      // the host couldn't recover or trust the ID in the request.
+      const admission = msg?.id === null && ["INVALID_REQUEST", "PERMISSION_DENIED"].includes(msg.error?.code);
+      if (msg?.version !== 1 || (msg.id !== id && !admission) || ("result" in msg) === ("error" in msg)) {
         throw new Error();
       }
       if ("error" in msg) {
@@ -99,8 +96,8 @@
       if (!group?.size) listeners.delete(event);
     },
   });
-  window.addEventListener("pagehide", () => {
+  window.addEventListener("pagehide", event => {
     connection(false);
-    listeners.clear();
+    if (!event.persisted) listeners.clear();
   });
 })();

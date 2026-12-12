@@ -17,7 +17,7 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use bridge::{Bridge, HYBRID_ENTRY};
 pub(crate) use bridge::{HybridChannel, Pending};
-use delegate::{PageDelegate, PagePolicy};
+use delegate::PageDelegate;
 pub(crate) use resources::Resource;
 
 pub(crate) enum LoadState {
@@ -32,7 +32,7 @@ pub(crate) struct WebViewHost {
     parent: Weak<NSView>,
     entry: Retained<NSURL>,
     // WKNavigationDelegate is weak. The delegate never owns the view or its GPUI entity.
-    _delegate: Retained<PageDelegate>,
+    delegate: Retained<PageDelegate>,
     bridge: Option<Retained<Bridge>>,
     dark: Option<bool>,
 }
@@ -92,15 +92,7 @@ impl WebViewHost {
             NSURL::URLWithString(&NSString::from_str(&entry_url)).ok_or("Invalid web entry URL")?;
         let bridge =
             channel.map(|channel| Bridge::new(mtm, entry.clone(), channel, on_load.clone()));
-        let delegate = PageDelegate::new(
-            mtm,
-            PagePolicy {
-                entry: entry.clone(),
-                assets,
-                on_load,
-                bridge: bridge.clone(),
-            },
-        );
+        let delegate = PageDelegate::new(mtm, entry.clone(), assets, on_load, bridge.clone());
         // Configure storage and register the scheme exactly once, before creating the view.
         let view = unsafe {
             let config = WKWebViewConfiguration::new(mtm);
@@ -137,16 +129,14 @@ impl WebViewHost {
             view,
             parent: Weak::new(parent),
             entry,
-            _delegate: delegate,
+            delegate,
             bridge,
             dark: None,
         })
     }
 
     pub fn reload(&self) -> Result<(), String> {
-        if let Some(bridge) = &self.bridge {
-            bridge.revoke();
-        }
+        self.delegate.invalidate(Some(&self.view));
         // Always start at the trusted entry, including after a provisional load failure.
         let request = NSURLRequest::requestWithURL(&self.entry);
         unsafe { self.view.loadRequest(&request) }
@@ -224,7 +214,7 @@ impl Drop for WebViewHost {
     fn drop(&mut self) {
         unsafe {
             if let Some(bridge) = &self.bridge {
-                bridge.revoke();
+                bridge.revoke(None);
                 self.view
                     .configuration()
                     .userContentController()

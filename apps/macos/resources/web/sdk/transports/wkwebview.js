@@ -2,10 +2,13 @@
 (() => {
   let session = null;
   let listener;
+  let cancelHandshake;
   const channel = () => window.webkit?.messageHandlers?.studio;
 
   function disconnect() {
     session = null;
+    cancelHandshake?.();
+    cancelHandshake = undefined;
     listener?.connection(false);
   }
 
@@ -16,10 +19,12 @@
       session = token;
       let timer;
       try {
+        const reply = channel().postMessage([token, "ready"]);
         const deadline = new Promise((_, reject) => {
+          cancelHandshake = () => reject(new Error("Disconnected during handshake"));
           timer = setTimeout(() => reject(new Error("Handshake timed out")), 4000);
         });
-        const ack = await Promise.race([channel().postMessage([token, "ready"]), deadline]);
+        const ack = await Promise.race([reply, deadline]);
         if (ack != null) throw new Error("Handshake rejected");
         if (session === token) listener.connection(true);
       } catch (error) {
@@ -27,11 +32,21 @@
         throw error;
       } finally {
         clearTimeout(timer);
+        if (session === token) cancelHandshake = undefined;
       }
     },
-    send(json) {
-      if (!session || !channel()) throw new Error("Disconnected");
-      return channel().postMessage([session, json]);
+    async send(json) {
+      const token = session;
+      if (!token) throw new Error("Disconnected");
+      try {
+        return await channel().postMessage([token, json]);
+      } catch (error) {
+        if (session === token) disconnect();
+        throw error;
+      }
+    },
+    disconnect(token) {
+      if (session === token) disconnect();
     },
     receive(token, packet) {
       if (session && session === token) listener.event(packet);

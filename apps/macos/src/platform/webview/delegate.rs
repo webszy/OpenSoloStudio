@@ -1,7 +1,9 @@
 use block2::DynBlock;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
-use objc2::{AnyThread, DefinedClass, MainThreadOnly, define_class, msg_send};
+use objc2::{
+    AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send,
+};
 use objc2_foundation::{
     NSDictionary, NSError, NSHTTPURLResponse, NSObject, NSObjectProtocol, NSString, NSURL,
     NSURLErrorCancelled, NSURLErrorDomain, ns_string,
@@ -10,17 +12,18 @@ use objc2_web_kit::{
     WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate,
     WKURLSchemeHandler, WKURLSchemeTask, WKWebView,
 };
-use std::rc::Rc;
+use std::{cell::RefCell, ptr, rc::Rc};
 
 use super::{LoadState, bridge::Bridge, resources::Asset};
 
 const CSP: &str = "default-src 'none'; script-src opensolo:; style-src opensolo:; img-src opensolo:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 
 pub(super) struct PagePolicy {
-    pub entry: Retained<NSURL>,
-    pub assets: Vec<Asset>,
-    pub on_load: Rc<dyn Fn(LoadState)>,
-    pub bridge: Option<Retained<Bridge>>,
+    entry: Retained<NSURL>,
+    assets: Vec<Asset>,
+    on_load: Rc<dyn Fn(LoadState)>,
+    bridge: Option<Retained<Bridge>>,
+    navigation: RefCell<Option<Retained<WKNavigation>>>,
 }
 
 define_class!(
@@ -94,7 +97,7 @@ define_class!(
         #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
         fn decide(
             &self,
-            _: &WKWebView,
+            view: &WKWebView,
             action: &WKNavigationAction,
             handler: &DynBlock<dyn Fn(WKNavigationActionPolicy)>,
         ) {
@@ -105,8 +108,8 @@ define_class!(
                     && action.request().URL().as_deref() == Some(&*self.ivars().entry)
                     && !download
             };
-            if allow && let Some(bridge) = &self.ivars().bridge {
-                bridge.revoke();
+            if allow {
+                self.invalidate(Some(view));
             }
             handler.call((if allow {
                 WKNavigationActionPolicy::Allow
@@ -119,71 +122,112 @@ define_class!(
         }
 
         #[unsafe(method(webView:didStartProvisionalNavigation:))]
-        fn started(&self, _: &WKWebView, navigation: Option<&WKNavigation>) {
-            if let Some(bridge) = &self.ivars().bridge {
-                bridge.started(navigation);
-            }
+        fn started(&self, view: &WKWebView, navigation: Option<&WKNavigation>) {
+            self.invalidate(Some(view));
+            let Some(navigation) = navigation else {
+                (self.ivars().on_load)(LoadState::Failed(
+                    "Missing navigation identity. Reload to retry.".into(),
+                ));
+                return;
+            };
+            self.ivars().navigation.replace(Some(navigation.retain()));
             (self.ivars().on_load)(LoadState::Loading);
         }
 
         #[unsafe(method(webView:didFinishNavigation:))]
         fn finished(&self, view: &WKWebView, navigation: Option<&WKNavigation>) {
-            if let Some(bridge) = &self.ivars().bridge {
-                if !bridge.is_current(navigation) {
-                    return;
-                }
-                bridge.finished(view, navigation);
+            if !self.take_current(navigation) {
+                return;
+            }
+            if unsafe { view.URL() }.as_deref() != Some(&*self.ivars().entry) {
+                (self.ivars().on_load)(LoadState::Failed(
+                    "Unexpected web document. Reload to retry.".into(),
+                ));
+                return;
             }
             (self.ivars().on_load)(LoadState::Ready);
+            if let Some(bridge) = &self.ivars().bridge {
+                bridge.connect(view);
+            }
         }
 
         #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
         fn provisional_failure(
             &self,
-            _: &WKWebView,
+            view: &WKWebView,
             navigation: Option<&WKNavigation>,
             error: &NSError,
         ) {
-            self.failed(navigation, error);
+            self.failed(view, navigation, error);
         }
 
         #[unsafe(method(webView:didFailNavigation:withError:))]
         fn navigation_failure(
             &self,
-            _: &WKWebView,
+            view: &WKWebView,
             navigation: Option<&WKNavigation>,
             error: &NSError,
         ) {
-            self.failed(navigation, error);
+            self.failed(view, navigation, error);
         }
 
         #[unsafe(method(webViewWebContentProcessDidTerminate:))]
         fn terminated(&self, _: &WKWebView) {
-            if let Some(bridge) = &self.ivars().bridge {
-                bridge.revoke();
-            }
+            self.invalidate(None);
             (self.ivars().on_load)(LoadState::Failed("Web content process exited".into()));
         }
     }
 );
 
 impl PageDelegate {
-    pub(super) fn new(mtm: objc2::MainThreadMarker, policy: PagePolicy) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(policy);
+    pub(super) fn new(
+        mtm: MainThreadMarker,
+        entry: Retained<NSURL>,
+        assets: Vec<Asset>,
+        on_load: Rc<dyn Fn(LoadState)>,
+        bridge: Option<Retained<Bridge>>,
+    ) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(PagePolicy {
+            entry,
+            assets,
+            on_load,
+            bridge,
+            navigation: RefCell::default(),
+        });
         unsafe { msg_send![super(this), init] }
     }
 
-    fn failed(&self, navigation: Option<&WKNavigation>, error: &NSError) {
-        // A reload can cancel its predecessor without failing the new load.
-        if error.code() == NSURLErrorCancelled && *error.domain() == *unsafe { NSURLErrorDomain } {
+    pub(super) fn invalidate(&self, surviving_view: Option<&WKWebView>) {
+        self.ivars().navigation.take();
+        if let Some(bridge) = &self.ivars().bridge {
+            bridge.revoke(surviving_view);
+        }
+    }
+
+    fn take_current(&self, navigation: Option<&WKNavigation>) -> bool {
+        self.ivars()
+            .navigation
+            .borrow_mut()
+            .take_if(|current| navigation.is_some_and(|nav| ptr::eq(&**current, nav)))
+            .is_some()
+    }
+
+    fn failed(&self, view: &WKWebView, navigation: Option<&WKNavigation>, error: &NSError) {
+        if !self.take_current(navigation) {
             return;
         }
-        if let Some(bridge) = &self.ivars().bridge {
-            if !bridge.is_current(navigation) {
+        let reason = if error.code() == NSURLErrorCancelled
+            && *error.domain() == *unsafe { NSURLErrorDomain }
+        {
+            // WebKit can cancel the predecessor before delivering didStart for
+            // its replacement. It is still loading in that callback.
+            if unsafe { view.isLoading() } {
                 return;
             }
-            bridge.revoke();
-        }
-        (self.ivars().on_load)(LoadState::Failed(error.localizedDescription().to_string()));
+            "Navigation cancelled. Reload to retry.".into()
+        } else {
+            error.localizedDescription().to_string()
+        };
+        (self.ivars().on_load)(LoadState::Failed(reason));
     }
 }

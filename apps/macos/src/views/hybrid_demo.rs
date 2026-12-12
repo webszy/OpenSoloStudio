@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::component::{
     ActiveTheme as _, WindowExt as _,
@@ -30,6 +30,7 @@ const ASSETS: &[Resource] = &[
 enum Delivery {
     Load(LoadState),
     Request(Pending),
+    LogChanged,
 }
 
 pub struct HybridDemo {
@@ -72,9 +73,12 @@ impl HybridDemo {
         let weak = cx.weak_entity();
         let app = cx.to_async();
         let foreground = cx.foreground_executor().clone();
+        let refresh_pending = Rc::new(Cell::new(false));
+        let refreshed = refresh_pending.clone();
         let deliver = Rc::new(move |message| {
             let weak = weak.clone();
             let mut app = app.clone();
+            let refreshed = refreshed.clone();
             foreground
                 .spawn(async move {
                     let _ = weak.update(&mut app, |page, cx| {
@@ -88,6 +92,7 @@ impl HybridDemo {
                             }
                             Delivery::Request(call) if call.active() => page.request(call),
                             Delivery::Request(_) => return,
+                            Delivery::LogChanged => refreshed.set(false),
                         }
                         cx.notify();
                     });
@@ -95,13 +100,20 @@ impl HybridDemo {
                 .detach();
         });
         let load = deliver.clone();
+        let refresh = deliver.clone();
+        let logs = self.logs.clone();
         match WebViewHost::hybrid(
             window,
             ASSETS,
             move |state| load(Delivery::Load(state)),
             HybridChannel {
                 request: Box::new(move |call| deliver(Delivery::Request(call))),
-                log: self.logs.clone(),
+                rejected: Box::new(move |line| {
+                    logs.record(line);
+                    if !refresh_pending.replace(true) {
+                        refresh(Delivery::LogChanged);
+                    }
+                }),
             },
         )
         .and_then(|web| {
@@ -127,6 +139,22 @@ impl HybridDemo {
             LoadState::Connected => "Connected",
             LoadState::Failed(message) => message,
         }
+    }
+
+    fn open_log(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let page = cx.entity();
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let rows = page.read(cx).logs.recent();
+            dialog.title("IPC log").child(
+                v_flex()
+                    .id("ipc-log-rows")
+                    .max_h(px(360.))
+                    .overflow_scrollbar()
+                    .children(rows.into_iter().enumerate().map(|(i, line)| {
+                        div().id(("ipc-row", i)).child(Label::new(line).text_sm())
+                    })),
+            )
+        });
     }
 
     fn request(&mut self, call: Pending) {
@@ -195,22 +223,7 @@ impl Render for HybridDemo {
         let log_button = Button::new("hybrid-log")
             .label("IPC log")
             .tooltip("Show the last 32 entries")
-            .on_click(cx.listener(|this, _, window, cx| {
-                let rows = this.logs.recent();
-                window.open_dialog(cx, move |dialog, _, _| {
-                    dialog.title("IPC log").child(
-                        v_flex()
-                            .id("ipc-log-rows")
-                            .max_h(px(360.))
-                            .overflow_scrollbar()
-                            .children(rows.iter().enumerate().map(|(i, line)| {
-                                div()
-                                    .id(("ipc-row", i))
-                                    .child(Label::new(line.clone()).text_sm())
-                            })),
-                    )
-                });
-            }));
+            .on_click(cx.listener(|this, _, window, cx| this.open_log(window, cx)));
         let controls = h_flex()
             .flex_wrap()
             .gap(metrics.gap)

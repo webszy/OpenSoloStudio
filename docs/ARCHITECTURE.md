@@ -55,9 +55,9 @@ apps/macos (opensolo-studio)
 
 `NativeDemo` 在 `AppShell::new` 里创建一次，切页时保留同一个 entity，因此输入内容和选择不会因为离开页面而重建。页面上显示一个递增的 instance 编号，用来人工确认这一点。Web Demo 延迟创建独立 entity。Hybrid Demo 的 entity 保留 Rust 状态，每次进入页面时创建新的 WKWebView。Settings 由原生渲染函数生成。
 
-Native Demo 使用 GPUI Kit 0.13 里真实存在的组件：`Label`、`Button`、`Icon`、`Input`、`Checkbox`、`Switch`、`Select`、tooltip、`dropdown_menu`、`open_dialog`、`overflow_scrollbar`、`Separator`。不支持的能力直接不包装成假组件。单行 `Input::tab_index` 在这个版本里不会作用到渲染结果，Tab 顺序写在输入状态的 `FocusHandle` 上。`Input` 没有 `tab_stop`。
+Native Demo 使用 GPUI Kit 0.13 的 `Label`、`Button`、`Icon`、`Input`、`Checkbox`、`Switch`、`Select`、tooltip、`dropdown_menu`、`open_dialog`、`overflow_scrollbar` 和 `Separator`。可用控件沿用默认 Tab 索引，由渲染顺序决定焦点顺序，Select 位于 Switch 与 Tooltip 按钮之间。禁用的单行输入通过输入状态的 `FocusHandle::tab_stop(false)` 跳过。
 
-Hybrid Demo 上方为原生控件，下方为 WKWebView。Settings 用三个按钮切换主题。
+Hybrid Demo 上方为原生控件，下方为 WKWebView。Settings 用三个按钮切换主题。每个按钮的 `selected` 和 `toggled` 都取自当前 `ThemePreference` 与该选项的比较结果。
 
 ## 主题
 
@@ -94,9 +94,10 @@ GPUI Kit 0.13 的官方指南推荐实验包 `gpui-webview` 0.13.0。该包默�
 1. WebKit 完成可信主文档导航后，Rust 建立文档会话。SDK 通过 WebKit 异步回复接口确认就绪，然后并发读取计数、版本和有效主题。
 2. Web SDK 为每个请求分配 ID 和 Promise。WK 适配器附加当前会话标识，将 JSON 字符串交给 `studio` 处理器。Rust 原生层验证消息所属的 WKWebView、frame、origin、文档地址与会话，再对请求限流并投递至 GPUI 前台。短小的 Demo 方法串行执行。
 3. `ipc` 静态分发五个方法，经原始文档的 WebKit reply block 返回一个 JSON 响应。原生操作或 Web 调用造成状态变化时，Host 以固定脚本和 WebKit 参数字典发送事件。JS 业务页面只引用 `studio`。
-4. 原生 Reload 和离页时立即撤销会话、移除消息处理器并释放 WKWebView。页内重载根据 WKNavigation 身份更新会话。排队的 Rust 调用执行前再次检查文档是否有效，SDK 在 `pagehide` 清理定时器、Promise 与监听器。
+4. 原生 Reload 和离页时立即撤销会话、移除消息处理器并释放 WKWebView。两个页面的导航委托都跟踪当前 `WKNavigation`。当前导航取消时提示重试，已被后续加载取代的取消回调不会覆盖新状态。页内重载在放行导航时立即撤销会话，并向可能仍存活的旧文档发送带令牌的断开通知。排队的 Rust 调用执行前再次检查文档是否有效。
+5. SDK 在传输关闭、撤销或 `pagehide` 时结束待处理调用和握手计时器。文档进入页面缓存时保留订阅，以便恢复后接收新会话的连接通知、重新读取状态。销毁文档时清空订阅。
 
-原生主题菜单与 IPC 日志对话框打开时，布局层暂时隐藏 WebView。关闭浮层时恢复原文档。当前日志按钮的 tooltip 出现在原生区域。跨越网页边界的任意浮层合成与不同显示器的动态缩放列入 00.5 对照场景。[协议与错误码](IPC_PROTOCOL.md) · [路线图](ROADMAP.md)
+原生主题菜单与 IPC 日志对话框打开时，布局层暂时隐藏 WebView。关闭浮层时恢复原文档。接入错误写入同一份有界日志，并通知 GPUI 重绘。打开的日志对话框随页面实体读取最新记录。当前日志按钮的 tooltip 出现在原生区域。跨越网页边界的任意浮层合成与不同显示器的动态缩放列入 00.5 对照场景。[协议与错误码](IPC_PROTOCOL.md) · [路线图](ROADMAP.md)
 
 `serde` 1.0.230 和 `serde_json` 1.0.157 成为应用直接依赖，均来自已有锁文件。`objc2-web-kit` 0.3.2 启用消息、内容世界与来源相关绑定。Hybrid 运行时检查 macOS 11 的公开 API；本机签名运行使用上一阶段验证的两项 entitlement。
 
@@ -127,6 +128,10 @@ macOS 27.0.1 上，只带 App Sandbox 时 WebContent 在第一次本地导航前
 - 核心业务逻辑不得依赖 GPUI 或 macOS 专属 API。原生壳负责窗口、沙箱路径和系统集成，然后把纯数据交给业务层。
 
 ## 构建
+
+`scripts/cargo-dirs.sh` 从 `cargo metadata` 读取 target 与 build 目录。三个构建脚本在 build 目录下使用 `opensolo-workspaces/<工作区物理路径的 SHA-256>` 保存各自的指纹与中间产物。打包和使用自定义 target 启动开发版时，最终可执行文件也写入 target 下的同名子目录。`scripts/build.sh` 保留 Cargo 配置或 `--target-dir` 指定的最终输出位置。
+
+候选包在 `dist` 的临时目录中组装、签名、严格校验，然后在文件锁内发布。回归脚本使用两个同名同版本的小工作区验证开发、release 和签名包的二进制归属、并发打包及缺失资源后的恢复。
 
 `[profile.release]` 显式设置：
 

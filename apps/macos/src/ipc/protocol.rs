@@ -23,16 +23,25 @@ fn valid_id(id: &str) -> bool {
 
 impl Request {
     pub fn parse(text: &str) -> Result<Self, Response> {
-        if text.len() > MAX_BYTES {
+        // Serde also accepts positional arrays for a derived struct. IPC v1
+        // requires named fields in a JSON object.
+        if text.len() > MAX_BYTES || !text.trim_start().starts_with('{') {
             return Err(Response::error(None, Code::InvalidRequest));
         }
         let request: Self = serde_json::from_str(text).map_err(|_| {
-            let value = serde_json::from_str::<Value>(text).ok();
-            let id = value
-                .as_ref()
-                .and_then(|v| v.get("id")?.as_str())
-                .filter(|s| valid_id(s));
-            Response::error(id, Code::InvalidRequest)
+            // A typed field rejects duplicate IDs, including when other fields
+            // made the full envelope invalid first.
+            #[derive(Deserialize)]
+            struct RequestId {
+                id: String,
+            }
+            let identity = serde_json::from_str::<RequestId>(text)
+                .ok()
+                .filter(|r| valid_id(&r.id));
+            Response::error(
+                identity.as_ref().map(|r| r.id.as_str()),
+                Code::InvalidRequest,
+            )
         })?;
         if !valid_id(&request.id) {
             return Err(Response::error(None, Code::InvalidRequest));

@@ -24,7 +24,7 @@ Hybrid Demo 的内置主文档可调用五个宿主方法，接收两个状态�
 {"version":1,"event":"demo.counter.changed","payload":{"value":10,"revision":12}}
 ```
 
-请求必须包含示例中的四个字段。宿主拒绝未知或重复的顶层字段以及无效 JSON。ID 为 1–64 个 ASCII 字母、数字、点、短横线或下划线，同一文档内每次调用分配不同 ID。方法名为 1–64 个 UTF-8 字节，完整请求上限为 16,384 字节。Rust 在解析前检查类型和长度。无法安全取得 ID 时，错误响应使用 `id: null`。
+请求必须是包含示例中四个字段的 JSON 对象。宿主拒绝位置数组、未知或重复的顶层字段以及无效 JSON。ID 为 1–64 个 ASCII 字母、数字、点、短横线或下划线，同一文档内每次调用分配不同 ID。方法名为 1–64 个 UTF-8 字节，完整请求上限为 16,384 字节。无法安全取得唯一 ID 时，错误响应使用 `id: null`。SDK 通过该次 WebKit 调用自己的回复通道匹配这类 `INVALID_REQUEST` 或 `PERMISSION_DENIED`，其他响应仍须匹配请求 ID。
 
 | 方法 | `params` | `result` |
 | --- | --- | --- |
@@ -67,6 +67,8 @@ function unmount() {
 
 `studio.connection` 是 SDK 本地生命周期通知。SDK 与 Rust 对每个文档各自限制最多 16 项待处理调用。SDK 为请求启动 4 秒定时器，依 ID 匹配响应并清理 Promise，丢弃重复或迟到的响应。超时只结束客户端等待。已执行的状态修改可能已经生效，调用方可用 `demo.getState` 核对结果。
 
+会话被撤销、传输关闭或文档触发 `pagehide` 时，待处理调用收到 `DISCONNECTED`。握手也随文档断开而结束。`pagehide.persisted` 为真时保留订阅，文档从页面缓存恢复并通过新握手后，已有 `studio.connection` 订阅者会再次收到连接通知。
+
 | 错误码 | 含义 |
 | --- | --- |
 | `INVALID_REQUEST` | 请求结构、ID 或大小无效，或另一个待处理请求使用了相同 ID |
@@ -81,10 +83,10 @@ function unmount() {
 ## WKWebView 传输与信任边界
 
 - 只有 Hybrid 视图的 `WKUserContentController` 在 page world 注册 `studio`。单独的 Web Demo 无此处理器。生产配置继续使用静态资源清单、只准可信入口的主框架导航、CSP 和非持久数据存储。
-- 导航完成时，宿主为该 `WKNavigation` 生成 UUID，调用固定入口 `studioTransport.connect(session)`。适配器发送 `[session, "ready"]`。确认后，请求的传输外层为 `[session, json字符串]`。控制帧和 UUID 不属于协议方法或业务参数。
+- 可信主文档的当前导航完成时，宿主生成 UUID，调用固定入口 `studioTransport.connect(session)`。适配器发送 `[session, "ready"]`。宿主收到就绪消息且连接调用成功返回后，原生状态变为 Connected。请求的传输外层为 `[session, json字符串]`。控制帧和 UUID 不属于协议方法或业务参数。
 - 对每条入站消息，宿主核对 WebKit 报告的发送视图与 frame 所属视图的对象身份、主 frame、page world、frame 和当前视图的完整入口 URL，以及 `WKSecurityOrigin` 的 scheme、主机和端口。入口固定为 `opensolo://local/web/hybrid-demo/index.html`。最后匹配活跃文档 UUID。iframe 即使携带相同 UUID 也会被拒绝。
 - 响应通过 `WKScriptMessageHandlerWithReply` 提供的原始 reply block 返回。事件使用 `callAsyncJavaScript` 的参数字典绑定会话标识与 JSON，脚本函数体固定。SDK 比较事件会话后才通知订阅者。Web 页面通过 DOM `textContent` 展示 Echo。
-- 主文档重新导航会撤销旧会话。离页、关闭或原生 Reload 会释放 Hybrid WebView，回到页面后重新握手。待处理的 Rust 调用执行前检查所属文档是否仍有效。日志最多保留 32 条，内容为请求 ID、方法或接入阶段、方向、宿主耗时、结果、错误码和生命周期。日志省略 Echo 正文与文档令牌。
+- 主文档重新导航会撤销旧会话，并通过 `studioTransport.disconnect(session)` 通知仍存活的文档。适配器只断开令牌匹配的会话。当前导航取消后可从原生面板 Reload。离页、关闭或原生 Reload 会释放 Hybrid WebView，回到页面后重新握手。待处理的 Rust 调用执行前检查所属文档是否仍有效。日志最多保留 32 条，内容为请求 ID、方法或接入阶段、方向、宿主耗时、结果、错误码和生命周期。日志省略 Echo 正文与文档令牌。
 
 ```bash
 node --test scripts/tests/studio-sdk.test.cjs

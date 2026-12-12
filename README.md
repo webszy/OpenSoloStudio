@@ -11,12 +11,12 @@ OpenSoloStudio 是面向独立开发者和一人公司的个人开发管理工�
 - Cargo workspace，仅包含 macOS 应用 `opensolo-studio`
 - GPUI 原生窗口，标题为 OpenSoloStudio，使用系统标题栏，可缩放。关闭最后一个窗口会退出应用，再次启动会打开新窗口。
 - 左侧 Sidebar、内容区 Toolbar，以及随窗口伸缩的内容区。Sidebar 可以收起。
-- Native Demo 提供原生控件与键盘输入验证。
-- System、Light、Dark 主题。默认跟随系统，不保存到磁盘。
+- Native Demo 支持用 Tab 和 Shift-Tab 按页面顺序遍历可用控件。
+- Settings 提供 System、Light、Dark 三个主题按钮，辅助功能可读取各按钮的选中状态。主题默认跟随系统，选择仅对本次运行有效。
 - Web Demo 使用随应用分发的 HTML、CSS、JavaScript 和 SVG。计数器和输入内容会保留到 Reload 或关闭窗口。独立 Web Demo 使用无 IPC 处理器的配置。
 - App Sandbox 的 `Info.plist`、`Entitlements.plist`，以及可重复执行的打包签名脚本
 
-Hybrid Demo 提供五个静态方法。页面重载或离开时撤销会话，重新进入后再向 Rust 读取状态。IPC log 在内存中保留最近 32 项。[IPC 协议与 SDK 用法](docs/IPC_PROTOCOL.md)
+Hybrid Demo 提供五个静态方法。页面重载或离开时撤销会话，重新连接后向 Rust 读取状态。当前导航被取消时，原生面板提示用 Reload 重试。IPC log 实时显示最近 32 项，包括宿主在接收请求时返回的错误。[IPC 协议与 SDK 用法](docs/IPC_PROTOCOL.md)
 
 ## 技术栈
 
@@ -47,7 +47,9 @@ scripts/bundle.sh
 scripts/verify-sandbox.sh
 ```
 
-`scripts/dev.sh` 运行未加沙箱的开发二进制。`scripts/bundle.sh` 使用 Cargo 本次构建报告的可执行文件生成 `dist/OpenSoloStudio.app`，支持自定义 target 目录。脚本优先使用本地 Developer ID 或 Apple Development 身份签名，找不到时使用 ad-hoc 签名。`scripts/verify-sandbox.sh` 按完整字典核对 `com.apple.security.app-sandbox` 和 `com.apple.security.network.client` 后执行容器读写探针。实测缺少客户端 entitlement 会导致 WebKit 在本地资源加载前退出。页面导航由原生委托约束，子资源由清单和 CSP 限制。两个脚本均使用 `jq`（当前 macOS 环境自带）。
+三个构建脚本在 Cargo 配置的 build 目录下按工作区分别缓存中间产物。首次构建会编译依赖，后续复用同一工作区和 profile 的缓存。`scripts/dev.sh` 运行未加沙箱的开发版。默认可执行文件在 `target/debug`，自定义 target 时从该目录下本工作区的子目录启动。`scripts/build.sh` 把 release 二进制输出到 Cargo 指定的位置。
+
+`scripts/bundle.sh` 从本工作区独立的 Cargo 构建产物取得可执行文件，签名并校验候选包，再替换 `dist/OpenSoloStudio.app`。优先使用本地 Developer ID 或 Apple Development 身份，找不到时使用 ad-hoc 签名。`scripts/verify-sandbox.sh` 按完整字典核对 `com.apple.security.app-sandbox` 和 `com.apple.security.network.client` 后执行容器读写探针。实测缺少客户端 entitlement 会导致 WebKit 在本地资源加载前退出。页面导航由原生委托约束，子资源由清单和 CSP 限制。脚本使用 `jq`（当前 macOS 环境自带）。
 
 Release 配置显式使用 `strip = "none"`。Rust 1.100.1 的 minimal 工具链无法用 `rust-objcopy` 剥离调试信息，详见 `docs/ARCHITECTURE.md`。
 
@@ -59,6 +61,7 @@ cargo check --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 node --test scripts/tests/studio-sdk.test.cjs
+bash scripts/tests/bundle-workspace.sh
 cargo build --workspace --release
 ```
 

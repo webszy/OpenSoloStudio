@@ -325,6 +325,41 @@ GPUI Kit 0.13 的单行 `Input::tab_index` 只保存字段，渲染路径不读�
 - 请求的窗口尺寸和 `CGWindowList` 观察到的 frame 不一致。像素未确认。
 - 辅助功能权限仍不可用。本阶段没有重做关闭按钮点击。阶段 00.1 里 `AX close` 的 FAIL 不能据此改判。
 
+### Codex Review 复核（2026-12-12，`b8a50f2`）
+
+| 命令或检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | PASS |
+| `cargo check --workspace` | PASS |
+| `cargo clippy --workspace --all-targets -- -D warnings` | PASS |
+| `cargo test --workspace` | PASS，6 个测试 |
+| `cargo build --workspace --release` | PASS |
+| `scripts/verify-sandbox.sh` | PASS，现有签名包通过签名、entitlement 字典和容器读写检查 |
+| `/private/tmp/oss-review-fixes.wJS8PM/window-check target/debug/opensolo-studio dist/OpenSoloStudio.app/Contents/MacOS/opensolo-studio` | 两个进程均检测到 layer 0 窗口（PASS）。关闭探针返回 1（FAIL），两次均输出 `AX close unavailable, trusted=false`。点击关闭按钮后进程是否退出为 NOT TESTED |
+| 实际 Tab 顺序、VoiceOver 播报、中文输入法和主题切换 | NOT TESTED |
+
+### Tab 顺序与主题辅助功能修复（2026-12-12）
+
+| 命令或检查 | 结果 |
+| --- | --- |
+| `cargo fmt --all`、`cargo fmt --all -- --check`、`cargo check --workspace` | PASS |
+| `cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`cargo test --workspace --locked` | PASS，两次测试各通过 6 个单元测试 |
+| `cargo build --workspace`、`cargo build --workspace --release`、`scripts/build.sh` | PASS |
+| `scripts/bundle.sh`、`scripts/verify-sandbox.sh` | PASS，ad-hoc 签名通过校验，entitlement 字典仅含布尔值为真的 App Sandbox 项，容器文件读写通过 |
+| `scripts/dev.sh` | PASS，启动开发进程，输出 `opensolo-studio: opening window`，检查后用 Ctrl-C 结束 |
+| `/private/tmp/oss-review-fixes.wJS8PM/window-check target/debug/opensolo-studio dist/OpenSoloStudio.app/Contents/MacOS/opensolo-studio` | 两个构建均检测到 layer 0 窗口（PASS）。命令行关闭探针返回 1（FAIL），两次均输出 `AX close unavailable, trusted=false` |
+
+以下检查通过 macOS 图形界面在上述新签名包中执行。焦点通过按键实际触发的控件动作和屏幕上的焦点框确认。
+
+| 操作 | 结果 |
+| --- | --- |
+| 从可编辑输入框按五次 Shift-Tab 后回车，再按五次 Tab 并输入 `Tab test` | PASS，Primary 的点击计数由 0 变为 1，随后文字进入可编辑输入框 |
+| 从可编辑输入框连续用 Tab 和空格操作复选框、开关，再按 Tab 和回车打开 Select | PASS，可用复选框和开关依次变为 `on`，禁用项被跳过。下方向键和回车将 Select 从 Native 改为 Web |
+| 从 Select 按 Tab，查看焦点框，再按 Shift-Tab 和回车 | PASS，`Hover for tooltip` 按钮显示焦点框，逆向一步重新展开 Select。选回 Native 后，Shift-Tab 和空格依次将开关、复选框恢复为 `off` |
+| 打开 Settings，在默认 System 状态下查看辅助功能树，再依次点击 Light、Dark、System | PASS，三个控件均报告为 `toggle button`，每次仅对应偏好的按钮为 `on`，其余两个为 `off`。系统外观为 Dark 时选择 System，System 按钮为 `on`，Dark 按钮为 `off` |
+| 点击签名包的系统关闭按钮 | PASS，最后一个窗口关闭后，系统报告 `app.opensolostudio.macos` 的 `isRunning` 为 `false` |
+| 开发版逐控件交互、VoiceOver 实际语音播报 | NOT TESTED。图形工具可操作签名包，选择独立开发二进制时返回 `Invalid app` |
+
 ## Phase 00.3 · WKWebView（2026-12-12）
 
 ### 签名启动对照
@@ -507,3 +542,62 @@ runtime-check PASS scroll event, y=628 viewport=608x375
 | 末轮在标准开发包与发布包上重复桌面点击 | NOT TESTED | 两个窗口均由 WindowServer 报告为 1120 × 792 点且可见，桌面会话已锁定，驱动返回 `cgWindowNotFound`。桌面点击与截图来自此前的签名包运行，末轮程序化验证来自独立验收构建。 |
 
 **NOT TESTED** 的扩展场景包括整机物理断网、跨不同缩放比例的显示器拖动、VoiceOver 实际朗读、纯键盘穿越原生与网页的完整顺序、跨网页边缘的 tooltip、长时间驻留的内存回收。当前页面切换数据只统计短时创建与释放次数。后续 GPU 对照场景见 [路线图](ROADMAP.md)。
+
+## Phase 00.4 代码审查回归
+
+2026-12-12，在 `15e54bc` 及工作区已有的 Tab 顺序、Settings 辅助功能改动上复测。环境为 Apple Silicon、macOS 27.0.1（26A434）、Rust/Cargo 1.100.1、Node.js 24.19.0。使用原有 `Cargo.lock`、GPUI 后端和两项沙箱权限。
+
+### 工程与打包
+
+| 命令或用例 | 结果 | 观测 |
+| --- | --- | --- |
+| `cargo fmt --all -- --check`、`cargo check --workspace`、`cargo clippy --workspace --all-targets -- -D warnings` | PASS | 全工作区格式、编译和严格 Clippy 检查通过。 |
+| `cargo test --workspace` | PASS | 14 项通过。新增用例覆盖顶层位置数组、重复 ID，以及其他字段无效时保留唯一的转义 ID。修复前数组被解析为有效的 `demo.getState` 请求，测试报 `unwrap_err() on an Ok value`。 |
+| `node --test scripts/tests/studio-sdk.test.cjs` | PASS | 10 项通过。修复前，无 ID 的 `INVALID_REQUEST` 被改成 `INVALID_RESPONSE`，缓存恢复缺少连接通知，离页时仍有 1 个握手计时器，底层通道关闭后 SDK 仍报告已连接。复测还检查了迟到的旧会话撤销不会断开新会话。 |
+| `bash scripts/tests/bundle-workspace.sh`，两个同名同版本工作区按 A、B、A 构建 | FAIL → PASS | 旧脚本最后一次打包报 `FAIL: checkout A packaged another workspace's executable`。单独以相同顺序运行旧 `dev.sh` 和 `build.sh` 也得到 A、B、B。修复后三个入口都得到 A、B、A。两个检出、共享 target 和独立配置的共享 build 目录均包含空格。 |
+| 同一脚本的 `build.sh --target-dir`、同检出并发打包、缺失 Web 资源 | PASS | 显式输出目录内的 release 二进制返回 A 标记。两个打包进程完成后签名校验成功。临时移走资源目录会使打包失败，上一次的完整签名包仍可使用。 |
+| `cargo build --workspace --release`、`scripts/build.sh`、`scripts/bundle.sh` | PASS | 生成本地 ad-hoc 签名包。正式产物的身份和启动检查见下文。 |
+| `xcrun dwarfdump --uuid`、`diff -rq apps/macos/resources/web dist/OpenSoloStudio.app/Contents/Resources/web` | PASS | 正式包、脚本的工作区专属产物和 `target/release/opensolo-studio` 的 Mach-O UUID 均为 `058A6713-0C27-3E67-9014-42D47BC849FD`。资源逐文件相同，正式包中未检出验收驱动标记。 |
+| `scripts/verify-sandbox.sh` | PASS | `codesign --verify --strict` 和完整 entitlement 字典检查通过。正式包打印 `sandbox-probe: status=ok`，探针文件在应用容器内且回读内容正确。 |
+| `scripts/dev.sh` 与 `dist/OpenSoloStudio.app/Contents/MacOS/opensolo-studio` | PASS | 两个正式入口分别启动。WindowServer 连续四次采样得到同一尺寸，均为可见的 1120 × 792 点窗口。请求正常退出，两个进程均以 0 结束。 |
+
+共享目录的回归通过仓库脚本执行。直接运行 Cargo 并手动为多个检出指定相同的中间产物目录时，构建缓存仍由调用方配置。
+
+### 真实 WKWebView 与 App Sandbox
+
+独立验收构建使用本轮的应用源码、SDK、GPUI 和系统 WKWebView。临时驱动只在验收副本中触发操作、读取 DOM 与原生状态，单独的 release 验收包使用正式权限签名。日志和验收副本位于本机临时目录 `/private/tmp/oss-review-004.mPvKDd`。
+
+| 操作 | 结果 | 观测 |
+| --- | --- | --- |
+| 在第二次 `didStartProvisionalNavigation` 中对该视图调用 `stopLoading()`，保留一个等待回复的 Echo | FAIL → PASS | 修复前 WebKit 返回 `NSURLErrorDomain -999` 后，原生状态仍为 `Loading`，旧页 `connected=true`，Promise 仍待处理。修复后原生显示 `Navigation cancelled. Reload to retry.`，仍存活的网页报告 `connected=false`，旧调用收到 `DISCONNECTED`。原生 Reload 后握手和读状态恢复。 |
+| 第四次导航开始时立即从原生再次请求同一入口 | PASS | 前一次导航取消时 WebKit 报 `loading=true`，最后一个导航完成后，原生和网页均已连接，`demo.getState` 成功。单独取消且没有后继加载时，WebKit 报 `loading=false`。开发与签名验收包均验证了这两种顺序。 |
+| 签名副本的 `connect()` 正常返回但没有发送就绪消息 | PASS | 原生显示 `IPC handshake failed. Reload the WebView to retry.`，原生计数还能从 0 增至 1。 |
+| 打开 IPC log，再通过网页 SDK 发出一条空方法名请求 | PASS | SDK 收到 `INVALID_REQUEST`。同一条 admission 记录进入原生摘要和仍打开的对话框。观察的是 GPUI 渲染时提供给标签的内容。 |
+| 开发与签名验收包运行 Hybrid Demo | PASS | 真实 DOM 和 Rust 状态均验证了网页 Increment 至 1、原生 Increment 至 2、Reload 后仍为 2、Reset 归零、中文及 emoji 回显、主题同步和普通 Web Demo 无特权处理器。签名验收包在同一进程先执行容器探针，再运行 IPC。 |
+| `scripts/prepare-hybrid-test.sh` 对签名验收包制作协议夹具，运行 `--fixture-policy` | PASS | 11 项初始协议检查和 3 项重载检查全部通过，包括真实 WebKit 乱序回复、超时后继续调用、来源隔离、旧令牌拒绝和新文档读取状态。普通 Web Demo 的无处理器对照也通过。 |
+| WebKit 后退缓存恢复 `pagehide.persisted=true` | NOT TESTED（真实页面缓存） | 在正式导航策略下连续访问同一固定入口，`history.length=1`，`canGoBack=false`，未触发缓存恢复。SDK 替代通道测试中，旧调用清理、原订阅恢复和新会话事件投递均为 PASS。 |
+
+对验收构建可分别运行 `--review-nav`、`--review-log` 和 `--review-history`。临时 release 夹具第一次使用复制的缓存时，二进制标记检查为 **FAIL**。在夹具目录执行 `cargo clean -p opensolo-studio --release` 因 `missing or invalid CACHEDIR.TAG` 中止。使用独立目录和 `cargo rustc --release … -- --cfg review_runtime_fixture` 重新编译应用目标后，标记检查为 **PASS**，上述签名夹具使用该次产物。
+
+本轮桌面驱动报告 `AX trusted=false`。正式包的启动验证使用 WindowServer，交互验证使用签名验收包内的真实 GPUI/WKWebView。正式包手工点击、中文输入法组字和 VoiceOver 朗读本轮为 **NOT TESTED**。
+
+```text
+runtime-check PASS surviving document connected=false old promise=DISCONNECTED
+runtime-check PASS native after replacement: Connected
+runtime-check PASS superseding navigation connected
+runtime-check PASS admission INVALID_REQUEST
+runtime-check PASS reconnect restored 2
+```
+
+### 本轮改动路径
+
+| 内容 | 路径 |
+| --- | --- |
+| 构建、打包及回归 | `scripts/cargo-dirs.sh`、`scripts/dev.sh`、`scripts/build.sh`、`scripts/bundle.sh`、`scripts/tests/bundle-workspace.sh` |
+| Rust 协议和测试 | `apps/macos/src/ipc/protocol.rs`、`apps/macos/src/ipc/mod.rs` |
+| 导航和 IPC 会话 | `apps/macos/src/platform/webview/mod.rs`、`apps/macos/src/platform/webview/delegate.rs`、`apps/macos/src/platform/webview/bridge.rs` |
+| Web SDK 和测试 | `apps/macos/resources/web/sdk/studio.js`、`apps/macos/resources/web/sdk/transports/wkwebview.js`、`scripts/tests/studio-sdk.test.cjs` |
+| 原生诊断 | `apps/macos/src/views/hybrid_demo.rs` |
+| 文档 | `AGENTS.md`、`README.md`、`docs/ARCHITECTURE.md`、`docs/IPC_PROTOCOL.md`、`docs/ROADMAP.md`、`docs/TEST_REPORT.md` |
+
+工作区原有的原生控件 Tab 顺序和主题按钮辅助功能改动见 `apps/macos/src/views/native_demo.rs` 与 `apps/macos/src/views/settings.rs`。本轮保留了这两处改动。

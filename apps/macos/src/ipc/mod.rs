@@ -145,6 +145,27 @@ mod tests {
     }
 
     #[test]
+    fn request_requires_an_object_and_an_unambiguous_id() {
+        for (text, id) in [
+            (r#"[1,"r-1","demo.getState",{}]"#, None),
+            (
+                r#"{"id":"first","id":"last","version":1,"method":"demo.getState","params":{}}"#,
+                None,
+            ),
+            (
+                r#"{"id":"r\u002d1","version":1,"method":"demo.getState","extra":true}"#,
+                Some("r-1"),
+            ),
+        ] {
+            let response = Request::parse(text).unwrap_err();
+            assert_eq!(response.id.as_deref(), id);
+            assert!(
+                matches!(response.outcome, Outcome::Failure { error } if error.code == Code::InvalidRequest)
+            );
+        }
+    }
+
+    #[test]
     fn echo_preserves_unicode_and_control_characters() {
         let mut host = DemoHost::new(false);
         let message = "引号\" \\\n🙂\u{2028}</script>";

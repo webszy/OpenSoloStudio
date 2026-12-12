@@ -38,14 +38,8 @@ impl NativeDemo {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("在这里输入中文"));
         let disabled_name = cx.new(|cx| InputState::new(window, cx).placeholder("Disabled field"));
-        // Kit 0.13 stores Input::tab_index but the single-line renderer never
-        // applies it. The engine focus handle does, and it can leave the tab order.
-        name.update(cx, |state, cx| {
-            state.focus_handle(cx).tab_index(6);
-        });
-        disabled_name.update(cx, |state, cx| {
-            state.focus_handle(cx).tab_stop(false);
-        });
+        // The single-line input's editor owns its tab stop.
+        disabled_name.focus_handle(cx).tab_stop(false);
         let select = cx
             .new(|cx| SelectState::new(SELECT_ITEMS.to_vec(), Some(IndexPath::new(0)), window, cx));
         let _select = cx.subscribe_in(&select, window, |this, _, event, _, cx| {
@@ -107,15 +101,14 @@ impl Render for NativeDemo {
                     Button::new("primary")
                         .primary()
                         .label("Primary")
-                        .tab_index(1)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.clicks = this.clicks.saturating_add(1);
                             cx.notify();
                         })),
                 )
-                .child(Button::new("secondary").secondary().label("Secondary").tab_index(2))
-                .child(Button::new("danger").danger().label("Danger").tab_index(3))
-                .child(Button::new("ghost").ghost().label("Ghost").tab_index(4))
+                .child(Button::new("secondary").secondary().label("Secondary"))
+                .child(Button::new("danger").danger().label("Danger"))
+                .child(Button::new("ghost").ghost().label("Ghost"))
                 .child(
                     Button::new("disabled-button")
                         .label("Disabled")
@@ -127,8 +120,7 @@ impl Render for NativeDemo {
                         .ghost()
                         .icon(Icon::new(IconName::Search))
                         .tooltip("Search tooltip")
-                        .accessibility_label("Search")
-                        .tab_index(5),
+                        .accessibility_label("Search"),
                 ),
             ))
             .child(group(
@@ -160,7 +152,6 @@ impl Render for NativeDemo {
                         Checkbox::new("sample-check")
                             .label("Sample option")
                             .checked(checked)
-                            .tab_index(7)
                             .on_change(cx.listener(|this, checked: &bool, _, cx| {
                                 this.checked = *checked;
                                 cx.notify();
@@ -177,7 +168,6 @@ impl Render for NativeDemo {
                         Switch::new("sample-switch")
                             .label("Sample switch")
                             .checked(switched)
-                            .tab_index(8)
                             .on_change(cx.listener(|this, checked: &bool, _, cx| {
                                 this.switched = *checked;
                                 cx.notify();
@@ -204,13 +194,11 @@ impl Render for NativeDemo {
                 h_flex().gap(metrics.gap).child(
                     Button::new("tooltip-button")
                         .label("Hover for tooltip")
-                        .tooltip("Tooltip stays with the pointer")
-                        .tab_index(9),
+                        .tooltip("Tooltip stays with the pointer"),
                 )
                 .child(
                     Button::new("demo-menu")
                         .label("Menu")
-                        .tab_index(10)
                         .dropdown_menu(move |menu, _, _| {
                             let mark = demo.clone();
                             let clear = demo.clone();
@@ -244,7 +232,6 @@ impl Render for NativeDemo {
                 "Dialog",
                 Button::new("open-dialog")
                     .label("Open dialog")
-                    .tab_index(11)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.dialog_opens = this.dialog_opens.saturating_add(1);
                         let opens = this.dialog_opens;
